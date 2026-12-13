@@ -12,7 +12,7 @@ Aplicación web para administrar torneos de vóley. Al crear el torneo, el organ
 ## Preparar la base de datos
 
 1. En MySQL Workbench ejecuta `schema.mysql.sql` para crear la base `mega_weekend` y sus tablas.
-2. Si ya tienes una base de datos usada por una versión anterior, haz una copia de seguridad y ejecuta `MIGRATION-REQUERIMIENTOS.sql`, `MIGRATION-CUENTA-Y-CORREO.sql`, `MIGRATION-LLAVES.sql`, `MIGRATION-CLASIFICACION-ETAPAS.sql`, `MIGRATION-PROGRAMACION-ARBITRAJE.sql` y `MIGRATION-PUNTOS-W-VALIDACION.sql`. Las migraciones agregan los campos necesarios sin borrar equipos, partidos ni marcadores.
+2. Si ya tienes una base de datos usada por una versión anterior, haz una copia de seguridad y ejecuta `MIGRATION-REQUERIMIENTOS.sql`, `MIGRATION-CUENTA-Y-CORREO.sql`, `MIGRATION-LLAVES.sql`, `MIGRATION-CLASIFICACION-ETAPAS.sql`, `MIGRATION-PROGRAMACION-ARBITRAJE.sql`, `MIGRATION-PUNTOS-W-VALIDACION.sql` y `MIGRATION-PROGRAMACION-CORRIDA-HORARIOS.sql`. Las migraciones agregan los campos necesarios sin borrar equipos, partidos ni marcadores.
 3. Crea un usuario de aplicación con permisos `SELECT`, `INSERT`, `UPDATE` y `DELETE` sobre `mega_weekend`.
 
 La base debe estar preparada antes de iniciar el servidor. Las claves de acceso se almacenan como hashes scrypt.
@@ -45,7 +45,7 @@ El correo se envía mediante Resend. Crea una cuenta, verifica un dominio o remi
 
 ## Programación y mesa de árbitros
 
-Al crear el torneo, el organizador puede elegir programación corrida o por horario, activar ida y vuelta y definir si el último punto se juega a punto muerte. Al publicar los grupos se crean automáticamente los cruces de todos contra todos; la franja amarilla de cada tabla muestra la cantidad por grupo. La programación corrida asigna turnos consecutivos y la opción por horario deja los turnos listos para ajustar desde Partidos.
+Al crear el torneo, el organizador puede elegir programación corrida o por horario, activar ida y vuelta y definir si el último punto se juega a punto muerte. Al publicar los grupos se crean automáticamente los cruces de todos contra todos; la franja amarilla de cada tabla muestra la cantidad por grupo. En programación corrida, se activa el primer partido de cada cancha y, al finalizarlo, se habilita el siguiente de esa cancha. Por horario, el organizador define la hora inicial; cada cancha programa turnos consecutivos estimados de una hora, que pasan a en vivo al llegar su hora y se finalizan automáticamente al cumplirse esa duración.
 
 El árbitro puede asignar un W y elegir cuál equipo gana; el partido queda finalizado y el ganador recibe los puntos máximos de clasificación, mientras el otro recibe 0. El sistema valida los puntos contra el objetivo del set: solo permite alargue con ventaja de dos cuando esa regla está activa. Los partidos de grupos muestran el nombre del grupo en la mesa arbitral y en los marcadores públicos. Para revertir el último cambio de marcador, el árbitro solicita confirmación al organizador desde Partidos. Los perfiles desactivados se pueden reactivar en Cuentas de árbitros.
 

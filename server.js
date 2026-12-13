@@ -123,7 +123,8 @@ async function readTournamentData(connection = pool) {
   const [[tournament]] = await connection.execute(
     `SELECT name, setup_complete AS setupComplete, selected_branches AS branches,
             age_categories AS ageCategories, tournament_days AS days, sets_count AS setsCount,
-            schedule_mode AS scheduleMode, home_and_away AS homeAndAway, sudden_death AS suddenDeath,
+            schedule_mode AS scheduleMode, TIME_FORMAT(schedule_start_time, '%H:%i') AS scheduleStartTime,
+            home_and_away AS homeAndAway, sudden_death AS suddenDeath,
             bracket_settings AS bracketSettings, points_per_set_won AS pointsPerSetWon,
             points_per_set_lost AS pointsPerSetLost,
             points_set_1 AS pointsSet1, points_set_2 AS pointsSet2, points_set_3 AS pointsSet3,
@@ -133,7 +134,8 @@ async function readTournamentData(connection = pool) {
   const tournamentSettings = {
     branches: jsonIds(tournament?.branches), ageCategories: jsonIds(tournament?.ageCategories),
     days: jsonIds(tournament?.days), setsCount: Number(tournament?.setsCount || 3),
-    scheduleMode: tournament?.scheduleMode || 'continuous', homeAndAway: Boolean(tournament?.homeAndAway), suddenDeath: Boolean(tournament?.suddenDeath),
+    scheduleMode: tournament?.scheduleMode || 'continuous', scheduleStartTime: tournament?.scheduleStartTime || '08:00',
+    homeAndAway: Boolean(tournament?.homeAndAway), suddenDeath: Boolean(tournament?.suddenDeath),
     pointsPerSetWon: Number(tournament?.pointsPerSetWon ?? 1), pointsPerSetLost: Number(tournament?.pointsPerSetLost ?? 0),
     pointsPerSet: [Number(tournament?.pointsSet1 || 25), Number(tournament?.pointsSet2 || 25), Number(tournament?.pointsSet3 || 15), Number(tournament?.pointsSet4 || 25), Number(tournament?.pointsSet5 || 25)],
     bracketSettings: normalizeBracketSettings(tournament?.bracketSettings)
@@ -149,7 +151,8 @@ async function readTournamentData(connection = pool) {
     `SELECT m.id, m.team_a_id AS teamA, m.team_b_id AS teamB, m.court,
             ta.category, DATE_FORMAT(m.scheduled_date, '%Y-%m-%d') AS matchDate,
             TIME_FORMAT(m.scheduled_time, '%H:%i') AS matchTime, m.status,
-            m.status_override AS statusOverride, m.sudden_death AS suddenDeath, m.is_walkover AS isWalkover,
+            m.status_override AS statusOverride, m.schedule_order AS scheduleOrder,
+            m.schedule_time_override AS scheduleTimeOverride, m.sudden_death AS suddenDeath, m.is_walkover AS isWalkover,
              m.walkover_winner_team_id AS walkoverWinnerTeamId, m.round, m.duration_minutes AS durationMinutes,
             m.sets_count AS setsCount, m.points_set_1 AS pointsSet1, m.points_set_2 AS pointsSet2,
             m.points_set_3 AS pointsSet3, m.points_set_4 AS pointsSet4, m.points_set_5 AS pointsSet5
@@ -222,7 +225,9 @@ async function readTournamentData(connection = pool) {
     matches: matchRows.map(match => ({
       id: String(match.id), teamA: String(match.teamA), teamB: String(match.teamB),
       category: match.category, court: match.court, date: match.matchDate || '', time: match.matchTime,
-      status: match.status, statusOverride: Boolean(match.statusOverride), suddenDeath: Boolean(match.suddenDeath), isWalkover: Boolean(match.isWalkover), walkoverWinnerTeamId: String(match.walkoverWinnerTeamId || ''), round: match.round,
+      status: match.status, statusOverride: Boolean(match.statusOverride),
+      scheduleOrder: Number(match.scheduleOrder || 0), scheduleTimeOverride: Boolean(match.scheduleTimeOverride),
+      suddenDeath: Boolean(match.suddenDeath), isWalkover: Boolean(match.isWalkover), walkoverWinnerTeamId: String(match.walkoverWinnerTeamId || ''), round: match.round,
       durationMinutes: Number(match.durationMinutes),
       setsCount: Number(match.setsCount || 3),
       pointsPerSet: [Number(match.pointsSet1), Number(match.pointsSet2), Number(match.pointsSet3), Number(match.pointsSet4 || 25), Number(match.pointsSet5 || 25)],
@@ -447,8 +452,11 @@ function addMinutesToTime(time, minutes) {
 }
 
 async function syncBracketMatches(connection, bracket) {
-  const duration = Number(bracket.schedule.durationMinutes || 120);
+  const duration = Number(bracket.schedule.durationMinutes || (data.tournamentSettings?.scheduleMode === 'by_time' ? 60 : 120));
+  const [[orderRow]] = await connection.execute('SELECT COALESCE(MAX(schedule_order), 0) AS maxOrder FROM matches WHERE tournament_id = ?', [TOURNAMENT_ID]);
+  let nextScheduleOrder = Number(orderRow?.maxOrder || 0);
   let previousMatches = 0;
+  let firstScheduleSlot = true;
   for (let roundIndex = 0; roundIndex < bracket.rounds.length; roundIndex++) {
     const round = bracket.rounds[roundIndex];
     for (const node of round.matches) {
@@ -458,17 +466,25 @@ async function syncBracketMatches(connection, bracket) {
       const format = bracket.schedule;
       await connection.execute(
         `INSERT INTO matches (id, tournament_id, team_a_id, team_b_id, court, scheduled_date, scheduled_time,
-           status, status_override, round, duration_minutes, sets_count, points_set_1, points_set_2, points_set_3, points_set_4, points_set_5)
-         VALUES (?, ?, ?, ?, ?, ?, ?, 'scheduled', FALSE, ?, ?, ?, ?, ?, ?, ?, ?)
+           status, status_override, schedule_order, schedule_time_override, round, duration_minutes, sets_count,
+           points_set_1, points_set_2, points_set_3, points_set_4, points_set_5)
+         VALUES (?, ?, ?, ?, ?, ?, ?, 'scheduled', FALSE, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
          ON DUPLICATE KEY UPDATE team_a_id = IF(status = 'scheduled', VALUES(team_a_id), team_a_id),
-           team_b_id = IF(status = 'scheduled', VALUES(team_b_id), team_b_id)`,
-        [matchId, TOURNAMENT_ID, node.teamA, node.teamB, format.court, format.date || null, `${time}:00`, node.round,
-          duration, format.setsCount, ...[25, 25, 15, 25, 25].map((fallback, index) => Number(format.pointsPerSet?.[index] || fallback))]
+           team_b_id = IF(status = 'scheduled', VALUES(team_b_id), team_b_id),
+           scheduled_date = IF(status = 'scheduled', VALUES(scheduled_date), scheduled_date),
+           scheduled_time = IF(status = 'scheduled', VALUES(scheduled_time), scheduled_time),
+           schedule_order = IF(status = 'scheduled', VALUES(schedule_order), schedule_order),
+           schedule_time_override = IF(status = 'scheduled', VALUES(schedule_time_override), schedule_time_override)`,
+        [matchId, TOURNAMENT_ID, node.teamA, node.teamB, format.court, format.date || null, `${time}:00`,
+          ++nextScheduleOrder, firstScheduleSlot, node.round, duration, format.setsCount,
+          ...[25, 25, 15, 25, 25].map((fallback, index) => Number(format.pointsPerSet?.[index] || fallback))]
       );
+      firstScheduleSlot = false;
       node.matchId = matchId;
     }
     previousMatches += round.matches.filter(node => !node.bye).length;
   }
+  await reflowByTimeSchedules(connection);
 }
 
 async function saveBracketDocument(connection, bracket) {
@@ -518,6 +534,122 @@ async function advanceBracketMatch(matchId) {
   finally { connection.release(); }
 }
 
+function scheduleMinuteValue(date, time) {
+  const [year, month, day] = String(date || '').split('-').map(Number);
+  const [hours, minutes] = String(time || '08:00').split(':').map(Number);
+  if (![year, month, day, hours, minutes].every(Number.isFinite)) return NaN;
+  return Math.floor(Date.UTC(year, month - 1, day, hours, minutes) / 60000);
+}
+
+function scheduleDateTimeFromMinute(value) {
+  const date = new Date(value * 60000);
+  return {
+    date: date.toISOString().slice(0, 10),
+    time: `${String(date.getUTCHours()).padStart(2, '0')}:${String(date.getUTCMinutes()).padStart(2, '0')}`
+  };
+}
+
+async function reflowByTimeSchedules(connection = pool) {
+  const [[settings]] = await connection.execute(
+    `SELECT schedule_mode AS scheduleMode, TIME_FORMAT(schedule_start_time, '%H:%i') AS scheduleStartTime,
+            tournament_days AS tournamentDays
+       FROM tournaments WHERE id = ?`, [TOURNAMENT_ID]
+  );
+  if (settings?.scheduleMode !== 'by_time') return false;
+
+  const [rows] = await connection.execute(
+    `SELECT id, court, DATE_FORMAT(scheduled_date, '%Y-%m-%d') AS matchDate,
+            TIME_FORMAT(scheduled_time, '%H:%i') AS matchTime, schedule_order AS scheduleOrder,
+            schedule_time_override AS scheduleTimeOverride, status,
+            duration_minutes AS durationMinutes
+       FROM matches WHERE tournament_id = ?
+      ORDER BY court, scheduled_date IS NULL, scheduled_date,
+               CASE WHEN schedule_order = 0 THEN 1 ELSE 0 END, schedule_order, scheduled_time, id`,
+    [TOURNAMENT_ID]
+  );
+  const startTime = settings.scheduleStartTime || '08:00';
+  const cursors = new Map();
+  const dates = new Set(jsonIds(settings.tournamentDays));
+  let changed = false;
+  for (const row of rows) {
+    if (!row.matchDate) continue;
+    const court = String(row.court || 'Por asignar').trim().toLocaleLowerCase('es');
+    const baseline = scheduleMinuteValue(row.matchDate, startTime);
+    const previous = cursors.get(court) ?? Number.NEGATIVE_INFINITY;
+    const original = scheduleMinuteValue(row.matchDate, row.matchTime || startTime);
+    const fixed = row.status === 'final' || Boolean(row.scheduleTimeOverride);
+    const target = fixed ? original : Math.max(baseline, previous);
+    if (!Number.isFinite(target)) continue;
+    const scheduled = scheduleDateTimeFromMinute(target);
+    if (row.status !== 'final' && !row.scheduleTimeOverride
+      && (scheduled.date !== row.matchDate || scheduled.time !== row.matchTime)) {
+      await connection.execute(
+        'UPDATE matches SET scheduled_date = ?, scheduled_time = ? WHERE id = ? AND tournament_id = ?',
+        [scheduled.date, `${scheduled.time}:00`, row.id, TOURNAMENT_ID]
+      );
+      changed = true;
+    }
+    dates.add(scheduled.date);
+    const occupiedUntil = target + Math.max(15, Number(row.durationMinutes || 60));
+    cursors.set(court, Math.max(previous, occupiedUntil));
+  }
+  const tournamentDays = [...dates].sort();
+  const previousDays = jsonIds(settings.tournamentDays);
+  if (tournamentDays.length !== previousDays.length || tournamentDays.some((day, index) => day !== previousDays[index])) {
+    await connection.execute('UPDATE tournaments SET tournament_days = ? WHERE id = ?', [JSON.stringify(tournamentDays), TOURNAMENT_ID]);
+    changed = true;
+  }
+  return changed;
+}
+
+async function refreshContinuousMatchStatuses({ publishChanges = true } = {}) {
+  if (!data.setupComplete) return false;
+  const connection = await pool.getConnection();
+  let changed = false;
+  try {
+    await connection.beginTransaction();
+    const [rows] = await connection.execute(
+      `SELECT id, court, status, status_override AS statusOverride, schedule_order AS scheduleOrder,
+              DATE_FORMAT(scheduled_date, '%Y-%m-%d') AS matchDate,
+              TIME_FORMAT(scheduled_time, '%H:%i') AS matchTime
+         FROM matches WHERE tournament_id = ?
+        ORDER BY court, CASE WHEN schedule_order = 0 THEN 1 ELSE 0 END,
+                 schedule_order, scheduled_date, scheduled_time, id FOR UPDATE`,
+      [TOURNAMENT_ID]
+    );
+    const courts = new Map();
+    for (const row of rows) {
+      const key = String(row.court || 'Por asignar').trim().toLocaleLowerCase('es');
+      const lane = courts.get(key) || [];
+      lane.push(row);
+      courts.set(key, lane);
+    }
+    for (const lane of courts.values()) {
+      const firstPending = lane.find(match => match.status !== 'final');
+      for (const match of lane) {
+        if (match.status === 'final' || Boolean(match.statusOverride)) continue;
+        const expected = firstPending === match ? 'live' : 'scheduled';
+        if (match.status === expected) continue;
+        await connection.execute(
+          'UPDATE matches SET status = ? WHERE id = ? AND tournament_id = ? AND status_override = FALSE',
+          [expected, match.id, TOURNAMENT_ID]
+        );
+        changed = true;
+      }
+    }
+    await connection.commit();
+  } catch (error) {
+    await connection.rollback();
+    throw error;
+  } finally {
+    connection.release();
+  }
+  if (!changed) return false;
+  data = await readTournamentData();
+  if (publishChanges) publish();
+  return true;
+}
+
 function bogotaLocalMinute() {
   const parts = new Intl.DateTimeFormat('en-GB', {
     timeZone: 'America/Bogota', year: 'numeric', month: '2-digit', day: '2-digit',
@@ -529,6 +661,9 @@ function bogotaLocalMinute() {
 
 async function refreshAutomaticMatchStatuses({ publishChanges = true, notifyFinished = true } = {}) {
   if (!data.setupComplete) return false;
+  if (data.tournamentSettings?.scheduleMode === 'continuous') {
+    return refreshContinuousMatchStatuses({ publishChanges });
+  }
   const nowInBogota = bogotaLocalMinute();
   const scheduledState = `CASE
     WHEN CONCAT(DATE_FORMAT(scheduled_date, '%Y-%m-%d'), ' ', TIME_FORMAT(scheduled_time, '%H:%i')) > ? THEN 'scheduled'
@@ -561,6 +696,7 @@ async function refreshAutomaticMatchStatuses({ publishChanges = true, notifyFini
 
 async function refreshAutomaticMatchStatus(matchId) {
   if (!data.setupComplete) return false;
+  if (data.tournamentSettings?.scheduleMode === 'continuous') return refreshAutomaticMatchStatuses();
   const nowInBogota = bogotaLocalMinute();
   const scheduledState = `CASE
     WHEN CONCAT(DATE_FORMAT(scheduled_date, '%Y-%m-%d'), ' ', TIME_FORMAT(scheduled_time, '%H:%i')) > ? THEN 'scheduled'
@@ -591,6 +727,15 @@ async function refreshAutomaticMatchStatus(matchId) {
 async function writeTournamentData(next) {
   const previouslyFinal = new Set(data.matches.filter(match => match.status === 'final').map(match => String(match.id)));
   const newlyFinalizedIds = next.matches.filter(match => match.status === 'final' && !previouslyFinal.has(String(match.id))).map(match => String(match.id));
+  let nextScheduleOrder = Math.max(0, ...data.matches.map(match => Number(match.scheduleOrder || 0)));
+  const assignedScheduleOrders = new Set();
+  for (const match of next.matches) {
+    let order = Number(match.scheduleOrder || 0);
+    if (!Number.isSafeInteger(order) || order < 1 || assignedScheduleOrders.has(order)) order = ++nextScheduleOrder;
+    nextScheduleOrder = Math.max(nextScheduleOrder, order);
+    assignedScheduleOrders.add(order);
+    match.scheduleOrder = order;
+  }
   const connection = await pool.getConnection();
   try {
     await connection.beginTransaction();
@@ -610,18 +755,21 @@ async function writeTournamentData(next) {
       const points = [25, 25, 15, 25, 25].map((fallback, index) => Number(match.pointsPerSet?.[index] ?? fallback));
       await connection.execute(
         `INSERT INTO matches (id, tournament_id, team_a_id, team_b_id, court, scheduled_date, scheduled_time,
-           status, status_override, sudden_death, is_walkover, round, duration_minutes, sets_count, points_set_1, points_set_2, points_set_3,
-           points_set_4, points_set_5)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+           status, status_override, schedule_order, schedule_time_override, sudden_death, is_walkover, round,
+           duration_minutes, sets_count, points_set_1, points_set_2, points_set_3, points_set_4, points_set_5)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
          ON DUPLICATE KEY UPDATE team_a_id = VALUES(team_a_id), team_b_id = VALUES(team_b_id),
            court = VALUES(court), scheduled_date = VALUES(scheduled_date), scheduled_time = VALUES(scheduled_time),
-           status = VALUES(status), status_override = VALUES(status_override), sudden_death = VALUES(sudden_death), is_walkover = VALUES(is_walkover), round = VALUES(round),
+           status = VALUES(status), status_override = VALUES(status_override), schedule_order = VALUES(schedule_order),
+           schedule_time_override = VALUES(schedule_time_override), sudden_death = VALUES(sudden_death),
+           is_walkover = VALUES(is_walkover), round = VALUES(round),
            duration_minutes = VALUES(duration_minutes), sets_count = VALUES(sets_count),
            points_set_1 = VALUES(points_set_1), points_set_2 = VALUES(points_set_2), points_set_3 = VALUES(points_set_3),
            points_set_4 = VALUES(points_set_4), points_set_5 = VALUES(points_set_5)`,
         [match.id, TOURNAMENT_ID, match.teamA, match.teamB, match.court.trim(), match.date || null,
-          `${match.time}:00`, match.status, Boolean(match.statusOverride), Boolean(match.suddenDeath), Boolean(match.isWalkover), match.round || 'group',
-          Number(match.durationMinutes || 120), Number(match.setsCount || 3), ...points]
+          `${match.time}:00`, match.status, Boolean(match.statusOverride), Number(match.scheduleOrder), Boolean(match.scheduleTimeOverride),
+          Boolean(match.suddenDeath), Boolean(match.isWalkover), match.round || 'group',
+          Number(match.durationMinutes || (data.tournamentSettings?.scheduleMode === 'by_time' ? 60 : 120)), Number(match.setsCount || 3), ...points]
       );
     }
     if (next.matches.length) {
@@ -642,6 +790,7 @@ async function writeTournamentData(next) {
     } else {
       await connection.execute('DELETE FROM teams WHERE tournament_id = ?', [TOURNAMENT_ID]);
     }
+    await reflowByTimeSchedules(connection);
     await connection.commit();
     await refreshAutomaticMatchStatuses({ publishChanges: false });
     for (const matchId of newlyFinalizedIds) {
@@ -904,6 +1053,8 @@ function validateData(candidate) {
     if (match.date && (typeof match.date !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(match.date))) return 'La fecha de un partido no es válida.';
     if (!['live', 'scheduled', 'final'].includes(match.status)) return 'El estado de un partido no es válido.';
     if (match.statusOverride !== undefined && typeof match.statusOverride !== 'boolean') return 'El modo de estado de un partido no es válido.';
+    if (match.scheduleTimeOverride !== undefined && typeof match.scheduleTimeOverride !== 'boolean') return 'El ajuste manual de hora no es válido.';
+    if (match.scheduleOrder !== undefined && (!Number.isSafeInteger(Number(match.scheduleOrder)) || Number(match.scheduleOrder) < 0)) return 'El orden de programación no es válido.';
     if (!['group', 'play_in', 'round_of_32', 'round_of_16', 'quarterfinal', 'semifinal', 'third_place', 'final'].includes(match.round || 'group')) return 'La etapa de un partido no es válida.';
     if (match.isWalkover && ![String(match.teamA), String(match.teamB)].includes(String(match.walkoverWinnerTeamId || ''))) return 'Un partido marcado W debe identificar al equipo ganador.';
     if (match.durationMinutes !== undefined && (!Number.isInteger(Number(match.durationMinutes)) || Number(match.durationMinutes) < 15 || Number(match.durationMinutes) > 600)) return 'La duración automática debe estar entre 15 y 600 minutos.';
@@ -1398,7 +1549,8 @@ async function publishGroupDraft(category) {
         JOIN teams t ON t.id = m.team_a_id
         LEFT JOIN match_sets s ON s.match_id = m.id
        WHERE m.tournament_id = ? AND m.id LIKE 'grp-%' AND m.round = 'group' AND t.category = ?
-         AND m.status = 'scheduled' AND m.is_walkover = FALSE AND s.match_id IS NULL`,
+         AND (m.status = 'scheduled' OR (m.status = 'live' AND m.status_override = FALSE))
+         AND m.is_walkover = FALSE AND s.match_id IS NULL`,
       [TOURNAMENT_ID, category]
     );
     const [publishedTeams] = await connection.execute(
@@ -1413,7 +1565,11 @@ async function publishGroupDraft(category) {
       byGroup.set(row.groupName, members);
     }
     const scheduledDays = data.tournamentSettings?.days || [];
+    const scheduleMode = data.tournamentSettings?.scheduleMode || 'continuous';
+    const startTime = data.tournamentSettings?.scheduleStartTime || '08:00';
     const legs = data.tournamentSettings?.homeAndAway ? 2 : 1;
+    const [[orderRow]] = await connection.execute('SELECT COALESCE(MAX(schedule_order), 0) AS maxOrder FROM matches WHERE tournament_id = ?', [TOURNAMENT_ID]);
+    let nextScheduleOrder = Number(orderRow?.maxOrder || 0);
     let fixtureIndex = 0;
     for (const [groupName, members] of byGroup) {
       for (let first = 0; first < members.length; first++) {
@@ -1422,24 +1578,28 @@ async function publishGroupDraft(category) {
             const home = leg === 0 ? members[first] : members[second];
             const away = leg === 0 ? members[second] : members[first];
             const id = `grp-${crypto.createHash('sha1').update(`${TOURNAMENT_ID}|${category}|${groupName}|${home}|${away}`).digest('hex').slice(0, 28)}`;
-            const dayIndex = data.tournamentSettings?.scheduleMode === 'continuous' ? Math.floor(fixtureIndex / 5) : 0;
-            const date = config.sessionDate || scheduledDays[Math.min(dayIndex, Math.max(0, scheduledDays.length - 1))] || null;
-            const slot = data.tournamentSettings?.scheduleMode === 'continuous' ? fixtureIndex % 5 : 0;
-            const time = `${String(8 + Math.floor(slot * 120 / 60)).padStart(2, '0')}:${String((slot * 120) % 60).padStart(2, '0')}:00`;
+            const date = config.sessionDate || scheduledDays[0] || null;
+            const slot = scheduleMode === 'by_time'
+              ? scheduleDateTimeFromMinute(scheduleMinuteValue(date, startTime) + fixtureIndex * 60)
+              : { date, time: addMinutesToTime(startTime, fixtureIndex * 60) };
             const targets = [25, 25, 15, 25, 25].map((fallback, index) => Number(config.pointsPerSet?.[index] || fallback));
             await connection.execute(
               `INSERT IGNORE INTO matches
                 (id, tournament_id, team_a_id, team_b_id, court, scheduled_date, scheduled_time, status, status_override,
-                 sudden_death, is_walkover, round, duration_minutes, sets_count, points_set_1, points_set_2, points_set_3, points_set_4, points_set_5)
-               VALUES (?, ?, ?, ?, 'Por asignar', ?, ?, 'scheduled', FALSE, ?, FALSE, 'group', 120, ?, ?, ?, ?, ?, ?)`,
-              [id, TOURNAMENT_ID, home, away, date, time, Boolean(data.tournamentSettings?.suddenDeath), config.setsCount, ...targets]
+                 schedule_order, schedule_time_override, sudden_death, is_walkover, round, duration_minutes,
+                 sets_count, points_set_1, points_set_2, points_set_3, points_set_4, points_set_5)
+               VALUES (?, ?, ?, ?, 'Por asignar', ?, ?, 'scheduled', FALSE, ?, FALSE, ?, FALSE, 'group', 60, ?, ?, ?, ?, ?, ?)`,
+              [id, TOURNAMENT_ID, home, away, slot.date, `${slot.time}:00`, ++nextScheduleOrder,
+                Boolean(data.tournamentSettings?.suddenDeath), config.setsCount, ...targets]
             );
             fixtureIndex++;
           }
         }
       }
     }
+    await reflowByTimeSchedules(connection);
     await connection.commit();
+    await refreshAutomaticMatchStatuses({ publishChanges: false, notifyFinished: false });
     data = await readTournamentData();
     publish();
     return { status: 200, data, assignments: await readGroupDraftAssignments() };
@@ -1471,6 +1631,7 @@ async function createTournament(body) {
   const pointsPerSetLost = body?.pointsPerSetLost === undefined ? 0 : Number(body.pointsPerSetLost);
   const bracketSettingsInput = body?.bracketSettings && typeof body.bracketSettings === 'object' ? body.bracketSettings : {};
   const scheduleMode = ['continuous', 'by_time'].includes(body?.scheduleMode) ? body.scheduleMode : 'continuous';
+  const scheduleStartTime = typeof body?.scheduleStartTime === 'string' ? body.scheduleStartTime : '08:00';
   const homeAndAway = Boolean(body?.homeAndAway);
   const suddenDeath = Boolean(Number(body?.suddenDeath));
   const qualifiersPerGroup = bracketSettingsInput.qualifiersPerGroup === undefined ? 2 : Number(bracketSettingsInput.qualifiersPerGroup);
@@ -1479,6 +1640,7 @@ async function createTournament(body) {
   if (!branches.length || branches.some(branch => !VALID_BRANCHES.has(branch))) return { status: 400, error: 'Selecciona al menos una rama válida.' };
   if (!ageCategories.length || ageCategories.some(age => !VALID_AGE_CATEGORIES.has(age))) return { status: 400, error: 'Selecciona al menos una categoría por edad.' };
   if (!days.length || days.length > 100 || days.some(day => !isCalendarDate(day))) return { status: 400, error: 'Agrega al menos una fecha válida para el torneo.' };
+  if (scheduleMode === 'by_time' && (!/^\d{2}:\d{2}$/.test(scheduleStartTime) || Number(scheduleStartTime.slice(0, 2)) > 23 || Number(scheduleStartTime.slice(3)) > 59)) return { status: 400, error: 'Indica una hora válida para los primeros partidos.' };
   if (![1, 3, 5].includes(setsCount)) return { status: 400, error: 'El formato disponible es de 1, 3 o 5 sets.' };
   if (pointsPerSet.length !== setsCount || pointsPerSet.some(points => !Number.isInteger(points) || points < 1 || points > 97)) return { status: 400, error: 'Indica entre 1 y 97 puntos para cada set seleccionado.' };
   if (![pointsPerSetWon, pointsPerSetLost].every(points => Number.isInteger(points) && points >= 0 && points <= 99)) return { status: 400, error: 'Los puntos por set ganado y perdido deben ser enteros entre 0 y 99.' };
@@ -1497,10 +1659,10 @@ async function createTournament(body) {
     await connection.beginTransaction();
     await connection.execute(
       `UPDATE tournaments SET name = ?, slug = ?, setup_complete = TRUE,
-         selected_branches = ?, age_categories = ?, tournament_days = ?, bracket_settings = ?, points_per_set_won = ?, points_per_set_lost = ?, schedule_mode = ?, home_and_away = ?, sudden_death = ?, sets_count = ?,
+         selected_branches = ?, age_categories = ?, tournament_days = ?, bracket_settings = ?, points_per_set_won = ?, points_per_set_lost = ?, schedule_mode = ?, schedule_start_time = ?, home_and_away = ?, sudden_death = ?, sets_count = ?,
          points_set_1 = ?, points_set_2 = ?, points_set_3 = ?, points_set_4 = ?, points_set_5 = ?, status = 'active'
        WHERE id = ?`,
-      [name, `${slugBase}-${TOURNAMENT_ID}`, JSON.stringify(branches), JSON.stringify(ageCategories), JSON.stringify(days), JSON.stringify({ qualifiersPerGroup, rankingCriteria }), pointsPerSetWon, pointsPerSetLost, scheduleMode, homeAndAway, suddenDeath, setsCount, ...targets, TOURNAMENT_ID]
+      [name, `${slugBase}-${TOURNAMENT_ID}`, JSON.stringify(branches), JSON.stringify(ageCategories), JSON.stringify(days), JSON.stringify({ qualifiersPerGroup, rankingCriteria }), pointsPerSetWon, pointsPerSetLost, scheduleMode, scheduleStartTime, homeAndAway, suddenDeath, setsCount, ...targets, TOURNAMENT_ID]
     );
     await connection.commit();
     data = await readTournamentData();
@@ -1527,7 +1689,7 @@ async function resetTournament() {
     await connection.execute("DELETE FROM users WHERE role = 'referee' AND id NOT IN (SELECT referee_user_id FROM score_events)");
     await connection.execute(
       `UPDATE tournaments SET name = 'Torneo pendiente', slug = ?, description = NULL, setup_complete = FALSE,
-         selected_branches = NULL, age_categories = NULL, tournament_days = NULL, schedule_mode = 'continuous',
+         selected_branches = NULL, age_categories = NULL, tournament_days = NULL, schedule_mode = 'continuous', schedule_start_time = '08:00',
          home_and_away = FALSE, sudden_death = FALSE, sets_count = 3,
          bracket_settings = JSON_OBJECT('qualifiersPerGroup', 2, 'rankingCriteria', JSON_ARRAY('performance', 'points', 'sets')),
          points_set_1 = 25, points_set_2 = 25, points_set_3 = 15, points_set_4 = 25, points_set_5 = 25,
@@ -1564,7 +1726,7 @@ async function generateBracketForCategory(body) {
   const date = String(body.date || '');
   const time = String(body.time || '');
   const court = String(body.court || '').trim();
-  const durationMinutes = Number(body.durationMinutes || 120);
+  const durationMinutes = Number(body.durationMinutes || (data.tournamentSettings?.scheduleMode === 'by_time' ? 60 : 120));
   if (!data.tournamentSettings.days.includes(date)) return { status: 400, error: 'Selecciona uno de los días configurados para el torneo.' };
   if (!/^\d{2}:\d{2}$/.test(time) || Number(time.slice(0, 2)) > 23 || Number(time.slice(3)) > 59) return { status: 400, error: 'Escribe una hora válida.' };
   if (!court || court.length > 45) return { status: 400, error: 'Escribe el nombre de la cancha (máximo 45 caracteres).' };
@@ -2253,6 +2415,9 @@ async function handleAPI(request, response, url) {
           throw error;
         } finally { connection.release(); }
         const bracketChanged = body.action === 'walkover' && round !== 'group' ? await advanceBracketMatch(matchId) : false;
+        if (data.tournamentSettings?.scheduleMode === 'continuous') {
+          await refreshContinuousMatchStatuses({ publishChanges: false });
+        }
         if (!bracketChanged) data = await readTournamentData();
         publish();
         if (body.action === 'walkover') setImmediate(() => notifyOrganizerMatchFinished(matchId).catch(error => console.error(`No se pudo preparar el aviso del partido ${matchId}: ${error.message}`)));
@@ -2261,6 +2426,10 @@ async function handleAPI(request, response, url) {
       await refreshAutomaticMatchStatus(matchId);
       const result = await recordPoint(matchId, body.side, session.userId, body.action || 'add', { pointsA: body.pointsA, pointsB: body.pointsB });
       if (result.error) return sendJSON(response, result.status, { error: result.error });
+      if (data.tournamentSettings?.scheduleMode === 'continuous'
+        && (result.scoreUpdate?.status === 'final' || body.action === 'undo')) {
+        await refreshContinuousMatchStatuses();
+      }
       return sendJSON(response, 200, result.data ? { data: result.data } : { scoreUpdate: result.scoreUpdate });
     } finally {
       scoreRequestsInProgress.delete(matchId);
@@ -2299,6 +2468,8 @@ const port = Number(process.env.PORT || 3000);
 async function startServer() {
   try {
     await initializeDatabase();
+    await reflowByTimeSchedules();
+    data = await readTournamentData();
     await refreshAutomaticMatchStatuses({ publishChanges: false, notifyFinished: false });
     setInterval(() => {
       refreshAutomaticMatchStatuses().catch(error => console.error(`No se pudieron actualizar los estados automáticos: ${error.message}`));

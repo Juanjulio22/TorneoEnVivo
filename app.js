@@ -184,14 +184,22 @@
     return completedSets.reduce((wins, set) => [wins[0] + (set[0] > set[1] ? 1 : 0), wins[1] + (set[1] > set[0] ? 1 : 0)], [0, 0]);
   }
   function matchOrder(a, b) {
-    const order = { live: 0, scheduled: 1, final: 2 };
-    return (order[a.status] ?? 3) - (order[b.status] ?? 3) || (a.date || '').localeCompare(b.date || '') || a.time.localeCompare(b.time);
+    const statusOrder = { live: 0, scheduled: 1, final: 2 };
+    const statusDifference = (statusOrder[a.status] ?? 3) - (statusOrder[b.status] ?? 3);
+    if (statusDifference) return statusDifference;
+    if (data.tournamentSettings?.scheduleMode === 'continuous') return Number(a.scheduleOrder || 0) - Number(b.scheduleOrder || 0);
+    return (a.date || '').localeCompare(b.date || '') || a.time.localeCompare(b.time);
   }
   function statusText(status) { return status === 'live' ? 'EN VIVO' : status === 'final' ? 'FINALIZADO' : 'PRÓXIMO'; }
   function renderSetChips(match) {
     const sets = match.sets || [];
     if (!sets.length) return '';
     return `<div class="set-score-row">${sets.map((set, index) => `<span class="set-chip ${match.status === 'live' && index === sets.length - 1 ? 'current' : ''}">${index + 1}º ${set[0]}–${set[1]}</span>`).join('')}</div>`;
+  }
+
+  function matchScheduleLabel(match) {
+    if (data.tournamentSettings?.scheduleMode !== 'continuous') return match.time;
+    return match.status === 'live' ? 'Turno activo' : match.status === 'final' ? 'Finalizado' : 'Al terminar el anterior';
   }
 
   function renderMatchCard(match) {
@@ -206,7 +214,7 @@
     const liveScore = match.status === 'live' && current;
     const setLabels = match.status === 'live' ? `<span class="match-status live">${statusText(match.status)}</span><span>SET ${match.sets.length}</span>` : `<span class="match-status ${match.status === 'final' ? 'final' : ''}">${statusText(match.status)}</span>`;
     return `<article class="match-card ${escapeHTML(match.status)}">
-      <div class="match-meta"><div class="match-meta-left"><span class="category-tag ${categoryBranch(match.category) === 'femenino' ? 'female' : 'male'}">${categoryLabel(match.category)}</span><span class="round-tag">${roundLabel(match.round)}</span>${groupName ? `<span class="group-tag">${escapeHTML(groupName)}</span>` : ''}${setLabels}</div><span>${escapeHTML(shortDate(match.date))} · ${escapeHTML(match.time)}</span>${match.isWalkover ? '<b class="walkover-tag">W</b>' : ''}</div>
+      <div class="match-meta"><div class="match-meta-left"><span class="category-tag ${categoryBranch(match.category) === 'femenino' ? 'female' : 'male'}">${categoryLabel(match.category)}</span><span class="round-tag">${roundLabel(match.round)}</span>${groupName ? `<span class="group-tag">${escapeHTML(groupName)}</span>` : ''}${setLabels}</div><span>${escapeHTML(shortDate(match.date))} · ${escapeHTML(matchScheduleLabel(match))}</span>${match.isWalkover ? '<b class="walkover-tag">W</b>' : ''}</div>
       ${liveScore ? `<div class="card-current-score"><span>${current[0]}</span><span>${current[1]}</span><small>SET ${match.sets.length}</small></div>` : match.status === 'scheduled' ? `<div class="card-upcoming">VS</div>` : ''}
       <div class="match-teams">
         <div class="team-line">${teamBadge(match.teamA)}<span class="team-name ${finalWinner === 0 ? 'winner' : ''}">${escapeHTML(a)}</span></div><span class="team-set-count ${finalWinner === 0 ? 'winner' : ''}">${wins[0]}</span>
@@ -396,7 +404,7 @@
     return `<article class="bracket-match-card" data-bracket-node="${escapeHTML(node.id)}"><div class="bracket-match-state">${escapeHTML(label)}</div>
       <div class="bracket-team-row ${winner && winner === node.teamA ? 'bracket-winner' : ''}"><span>${escapeHTML(node.teamA ? teamName(node.teamA) : 'Por definir')}</span><b>${match ? wins[0] : '—'}</b></div>
       <div class="bracket-team-row ${winner && winner === node.teamB ? 'bracket-winner' : ''}"><span>${escapeHTML(node.teamB ? teamName(node.teamB) : 'Por definir')}</span><b>${match ? wins[1] : '—'}</b></div>
-      ${match ? `<p class="bracket-match-meta">${escapeHTML(shortDate(match.date))} · ${escapeHTML(match.time)} · ${escapeHTML(match.court)}</p>` : ''}</article>`;
+      ${match ? `<p class="bracket-match-meta">${escapeHTML(shortDate(match.date))} · ${escapeHTML(matchScheduleLabel(match))} · ${escapeHTML(match.court)}</p>` : ''}</article>`;
   }
 
   function renderPublicBrackets() {
@@ -432,6 +440,8 @@
     const defaults = data.tournamentSettings?.bracketSettings || { qualifiersPerGroup: 2, rankingCriteria: DEFAULT_RANKING_CRITERIA };
     const criteria = bracket?.rankingCriteria || bracket?.schedule?.rankingCriteria || defaults.rankingCriteria || DEFAULT_RANKING_CRITERIA;
     form.elements.qualifiersPerGroup.value = String(bracket?.qualifiersPerGroup || bracket?.schedule?.qualifiersPerGroup || defaults.qualifiersPerGroup || 2);
+    form.elements.time.value = bracket?.schedule?.time || data.tournamentSettings?.scheduleStartTime || '09:00';
+    form.elements.durationMinutes.value = String(bracket?.schedule?.durationMinutes || (data.tournamentSettings?.scheduleMode === 'by_time' ? 60 : 120));
     ['rankingPriority1', 'rankingPriority2', 'rankingPriority3'].forEach((field, index) => {
       form.elements[field].value = criteria[index] || DEFAULT_RANKING_CRITERIA[index];
     });
@@ -482,7 +492,7 @@
           <div class="bracket-team-row ${currentWinner && currentWinner === node.teamB ? 'bracket-winner' : ''}"><span>${escapeHTML(node.teamB ? teamName(node.teamB) : 'Por definir')}</span>${match ? `<b>${setWins(match)[1]}</b>` : ''}</div>
           ${match?.status === 'scheduled' ? `<form class="bracket-edit-form" data-category="${escapeHTML(bracket.category)}" data-node="${escapeHTML(node.id)}"><label>Equipo A<select name="teamA">${options(node.teamA)}</select></label><label>Equipo B<select name="teamB">${options(node.teamB)}</select></label><button class="button button-ghost" type="submit">Editar cruce</button></form>` : ''}
           ${match?.status === 'final' ? `<form class="bracket-winner-form" data-category="${escapeHTML(bracket.category)}" data-node="${escapeHTML(node.id)}"><label>Ganador confirmado<select name="winnerTeamId"><option value="${escapeHTML(node.teamA)}" ${currentWinner === node.teamA ? 'selected' : ''}>${escapeHTML(teamName(node.teamA))}</option><option value="${escapeHTML(node.teamB)}" ${currentWinner === node.teamB ? 'selected' : ''}>${escapeHTML(teamName(node.teamB))}</option></select></label><button class="button button-ghost" type="submit">Guardar corrección</button></form>` : ''}
-          ${match ? `<p class="bracket-match-meta">${escapeHTML(shortDate(match.date))} · ${escapeHTML(match.time)} · ${escapeHTML(match.court)}</p>` : ''}</article>`;
+          ${match ? `<p class="bracket-match-meta">${escapeHTML(shortDate(match.date))} · ${escapeHTML(matchScheduleLabel(match))} · ${escapeHTML(match.court)}</p>` : ''}</article>`;
       }).join('')}</div></section>`).join('')}</div></section>`).join('');
     scheduleBracketConnectorRedraw();
   }
@@ -632,7 +642,7 @@
       : match.status === 'final' && wins[0] !== wins[1] ? (wins[0] > wins[1] ? 0 : 1) : -1;
     const groupName = groupNameForMatch(match);
     $('#ref-scoreboard').innerHTML = `<div class="ref-score-wrap">
-      <div class="ref-match-info"><span class="ref-live-label">${statusText(match.status)}</span><span class="ref-phase-label">${escapeHTML(roundLabel(match.round))}${groupName ? ` · ${escapeHTML(groupName)}` : ''}</span><span>${escapeHTML(match.court)} &nbsp;·&nbsp; ${escapeHTML(shortDate(match.date))} ${escapeHTML(match.time)}</span></div>
+      <div class="ref-match-info"><span class="ref-live-label">${statusText(match.status)}</span><span class="ref-phase-label">${escapeHTML(roundLabel(match.round))}${groupName ? ` · ${escapeHTML(groupName)}` : ''}</span><span>${escapeHTML(match.court)} &nbsp;·&nbsp; ${escapeHTML(shortDate(match.date))} ${escapeHTML(matchScheduleLabel(match))}</span></div>
       <div class="ref-score-row">
         <div class="ref-side">${refereeBadge(match.teamA)}<div class="ref-team-name">${escapeHTML(a)}</div><div class="ref-points">${current[0]}</div></div>
         <div class="ref-versus">VS</div>
@@ -707,7 +717,7 @@
     list.innerHTML = matches.length ? matches.map(match => `<button type="button" class="ref-match-option ${match.id === selectedMatchId ? 'is-selected' : ''}" data-referee-match="${escapeHTML(match.id)}" role="option" aria-selected="${match.id === selectedMatchId}">
       <span class="ref-match-option-state ${match.status === 'live' ? 'is-live' : match.status === 'final' ? 'is-final' : ''}">${statusText(match.status)}</span>
       <strong>${escapeHTML(teamName(match.teamA))}<span>vs</span>${escapeHTML(teamName(match.teamB))}</strong>
-      <small>${escapeHTML(roundLabel(match.round))}${groupNameForMatch(match) ? ` · ${escapeHTML(groupNameForMatch(match))}` : ''} · ${escapeHTML(shortDate(match.date))} ${escapeHTML(match.time)} · Cancha ${escapeHTML(match.court || 'por definir')}</small>
+      <small>${escapeHTML(roundLabel(match.round))}${groupNameForMatch(match) ? ` · ${escapeHTML(groupNameForMatch(match))}` : ''} · ${escapeHTML(shortDate(match.date))} ${escapeHTML(matchScheduleLabel(match))} · Cancha ${escapeHTML(match.court || 'por definir')}</small>
     </button>`).join('') : '<p class="ref-match-empty">No hay partidos para estos filtros. Prueba otra categoría, rama o búsqueda.</p>';
   }
 
@@ -717,7 +727,9 @@
       <div class="admin-match-fields">
         <label class="compact-field">CANCHA<input data-field="court" maxlength="45" value="${escapeHTML(match.court)}" /></label>
         <label class="compact-field">FECHA<select data-field="date">${tournamentDateOptions(match.date)}</select></label>
-        <label class="compact-field">HORA<input data-field="time" type="time" value="${escapeHTML(match.time)}" /></label>
+        ${data.tournamentSettings?.scheduleMode === 'continuous'
+          ? `<label class="compact-field">TURNO<input type="text" value="${match.status === 'live' ? 'Activo' : match.status === 'final' ? 'Cerrado' : 'En cola'}" disabled /></label>`
+          : `<label class="compact-field">HORA<input data-field="time" type="time" value="${escapeHTML(match.time)}" /></label>`}
         <label class="compact-field">ETAPA<select data-field="round">${[['group','Fase de grupos'],['play_in','Ronda preliminar'],['round_of_32','Dieciseisavos'],['round_of_16','Octavos'],['quarterfinal','Cuartos'],['semifinal','Semifinal'],['third_place','Tercer puesto'],['final','Final']].map(([value,label]) => `<option value="${value}" ${match.round === value ? 'selected' : ''}>${label}</option>`).join('')}</select></label>
         <label class="compact-field">ESTADO<select data-field="status"><option value="auto" ${match.statusOverride ? '' : 'selected'}>Automático</option><option value="scheduled" ${match.statusOverride && match.status === 'scheduled' ? 'selected' : ''}>Próximo</option><option value="live" ${match.statusOverride && match.status === 'live' ? 'selected' : ''}>En vivo</option><option value="final" ${match.statusOverride && match.status === 'final' ? 'selected' : ''}>Finalizado</option></select></label>
       </div>
@@ -793,7 +805,9 @@
     const matches = [...data.matches]
       .filter(match => (adminScheduleCategory === 'all' || match.category === adminScheduleCategory)
         && (adminScheduleRound === 'all' || match.round === adminScheduleRound))
-      .sort((a, b) => (a.date || '').localeCompare(b.date || '') || a.time.localeCompare(b.time));
+      .sort((a, b) => data.tournamentSettings?.scheduleMode === 'continuous'
+        ? Number(a.scheduleOrder || 0) - Number(b.scheduleOrder || 0)
+        : (a.date || '').localeCompare(b.date || '') || a.time.localeCompare(b.time));
     const byRound = new Map(ROUND_ORDER.map(round => [round, []]));
     for (const match of matches) (byRound.get(match.round || 'group') || byRound.get('group')).push(match);
     $('#admin-match-list').innerHTML = ROUND_ORDER.filter(round => byRound.get(round)?.length).map(round => `<section class="admin-stage-section">
@@ -1271,6 +1285,19 @@
     if (testRefereeButton) testRefereeButton.hidden = !data.setupComplete;
   }
 
+  function syncScheduleModeFields(form) {
+    if (!form) return;
+    const byTime = form.elements.scheduleMode.value === 'by_time';
+    const field = $('#schedule-start-time-field');
+    const input = form.elements.scheduleStartTime;
+    const help = $('#schedule-mode-help');
+    if (field) field.hidden = !byTime;
+    if (input) { input.required = byTime; if (!input.value) input.value = '08:00'; }
+    if (help) help.textContent = byTime
+      ? 'Cada cancha inicia a esta hora y avanza automáticamente en turnos estimados de una hora.'
+      : 'Los partidos avanzan por cancha: el primero se activa al publicarse y el siguiente cuando termina el anterior.';
+  }
+
   async function submitTournamentSetup(form) {
     if (tournamentSetupBusy) return;
     const values = new FormData(form);
@@ -1283,6 +1310,8 @@
     const pointsPerSetLost = Number(form.elements.pointsPerSetLost.value);
     const rankingCriteria = [form.elements.rankingPriority1.value, form.elements.rankingPriority2.value, form.elements.rankingPriority3.value];
     const qualifiersPerGroup = Number(form.elements.qualifiersPerGroup.value);
+    const scheduleMode = form.elements.scheduleMode.value;
+    const scheduleStartTime = form.elements.scheduleStartTime.value || '08:00';
     const error = $('#tournament-setup-error');
     error.hidden = true;
     if (!branches.length || !ageCategories.length || !tournamentDays.length) {
@@ -1293,6 +1322,12 @@
     if (!Number.isInteger(pointsPerSetWon) || pointsPerSetWon < 0 || pointsPerSetWon > 99
       || !Number.isInteger(pointsPerSetLost) || pointsPerSetLost < 0 || pointsPerSetLost > 99) {
       error.textContent = 'Los puntos por set ganado y perdido deben ser enteros entre 0 y 99.';
+      error.hidden = false;
+      return;
+    }
+    if (scheduleMode === 'by_time' && (!/^\d{2}:\d{2}$/.test(scheduleStartTime)
+      || Number(scheduleStartTime.slice(0, 2)) > 23 || Number(scheduleStartTime.slice(3)) > 59)) {
+      error.textContent = 'Indica una hora válida para los primeros partidos.';
       error.hidden = false;
       return;
     }
@@ -1312,7 +1347,7 @@
     try {
       const response = await fetch('/api/admin/tournament', {
         method: 'POST', credentials: 'same-origin', headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ name, branches, ageCategories, days: tournamentDays, setsCount, pointsPerSet, pointsPerSetWon, pointsPerSetLost, scheduleMode: form.elements.scheduleMode.value, homeAndAway: form.elements.homeAndAway.value === 'true', suddenDeath: Number(form.elements.suddenDeath.value), bracketSettings: { qualifiersPerGroup, rankingCriteria } })
+        body: JSON.stringify({ name, branches, ageCategories, days: tournamentDays, setsCount, pointsPerSet, pointsPerSetWon, pointsPerSetLost, scheduleMode, scheduleStartTime, homeAndAway: form.elements.homeAndAway.value === 'true', suddenDeath: Number(form.elements.suddenDeath.value), bracketSettings: { qualifiersPerGroup, rankingCriteria } })
       });
       if (response.status === 401 || response.status === 403) { sessionExpired('admin'); return; }
       if (!response.ok) throw new Error(await errorMessage(response, 'No se pudo crear el torneo.'));
@@ -1322,6 +1357,7 @@
       tournamentDays = [];
       form.reset();
       form.elements.setsCount.value = '3';
+      syncScheduleModeFields(form);
       syncPointFields(form, '#setup-set-targets', 'setup');
       renderAll();
       await loadAdminGroups();
@@ -1694,6 +1730,7 @@
       return;
     }
     if (event.target.matches('#group-config-form [name="groupCount"]')) { renderAdminGroups(); return; }
+    if (event.target.matches('#tournament-setup-form [name="scheduleMode"]')) { syncScheduleModeFields($('#tournament-setup-form')); return; }
     if (event.target.matches('#tournament-setup-form [name="setsCount"]')) { syncPointFields($('#tournament-setup-form'), '#setup-set-targets', 'setup'); return; }
     if (event.target.matches('#add-match-form [name="setsCount"]')) { syncPointFields($('#add-match-form'), '#match-set-targets', ''); return; }
     if (event.target.matches('[data-admin-match] [data-field="setsCount"]')) {
@@ -1727,7 +1764,10 @@
       match.pointsPerSet[index] = Number(field.value);
     } else if (field.dataset.field === 'durationMinutes') match.durationMinutes = Number(field.value);
     else if (field.dataset.field === 'suddenDeath') match.suddenDeath = field.value === '1';
-    else match[field.dataset.field] = field.value;
+    else if (field.dataset.field === 'time') {
+      match.time = field.value;
+      if (data.tournamentSettings?.scheduleMode === 'by_time') match.scheduleTimeOverride = true;
+    } else match[field.dataset.field] = field.value;
     saveData('Programación actualizada.');
   });
 
@@ -1784,7 +1824,7 @@
       if (form.get('teamA') === form.get('teamB')) { showToast('Elige dos equipos diferentes.'); return; }
       const setsCount = Number(form.get('setsCount') || 3);
       const pointsPerSet = Array.from({ length: setsCount }, (_, index) => Number(form.get(`pointsSet${index + 1}`)));
-      data.matches.push({ id: `m-${Date.now()}`, teamA: form.get('teamA'), teamB: form.get('teamB'), category: form.get('category'), court: String(form.get('court')).trim(), date: form.get('date'), time: form.get('time'), round: form.get('round'), durationMinutes: Number(form.get('durationMinutes')), setsCount, pointsPerSet, suddenDeath: Boolean(Number(form.get('suddenDeath'))), isWalkover: false, status: 'scheduled', statusOverride: false, sets: [] });
+      data.matches.push({ id: `m-${Date.now()}`, teamA: form.get('teamA'), teamB: form.get('teamB'), category: form.get('category'), court: String(form.get('court')).trim(), date: form.get('date'), time: form.get('time'), scheduleTimeOverride: data.tournamentSettings?.scheduleMode === 'by_time', round: form.get('round'), durationMinutes: Number(form.get('durationMinutes')), setsCount, pointsPerSet, suddenDeath: Boolean(Number(form.get('suddenDeath'))), isWalkover: false, status: 'scheduled', statusOverride: false, sets: [] });
       event.target.reset();
       event.target.elements.time.value = '14:00';
       event.target.elements.date.value = data.tournamentSettings?.days?.[0] || '';
