@@ -507,9 +507,23 @@ button,input,select{font:inherit}button{color:inherit}
 .ref-phase-label{color:var(--accent);white-space:normal}
 .walkover-controls{margin-top:10px;padding:10px 12px;border:1px solid var(--line-soft);border-radius:var(--radius-sm);background:rgba(255,255,255,.02)}
 .walkover-controls .form-hint{margin:0 0 8px}
-.walkover-actions{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px}
+.walkover-actions{display:grid;grid-template-columns:1fr;gap:8px}
 .walkover-actions .button{width:100%;margin:0;justify-content:center}
-.walkover-actions .walkover-clear{grid-column:1/-1}
+.walkover-dialog{width:min(430px,calc(100vw - 28px));max-height:min(90vh,680px);padding:0;border:1px solid var(--accent-line);border-radius:18px;background:var(--surface);color:var(--text);box-shadow:0 24px 80px rgba(0,0,0,.58)}
+.walkover-dialog::backdrop{background:rgba(0,0,0,.72);backdrop-filter:blur(3px)}
+.walkover-dialog-content{display:grid;gap:12px;padding:22px}
+.walkover-dialog-eyebrow{margin:0;color:var(--accent);font:500 9px var(--mono);letter-spacing:.1em}
+.walkover-dialog h2{margin:0;font:600 18px var(--display)}
+.walkover-dialog-match,.walkover-dialog-current{margin:0;color:var(--muted);font-size:12px}
+.walkover-dialog-current{padding:9px 11px;border:1px solid var(--accent-line);border-radius:var(--radius-sm);background:var(--accent-soft);color:var(--accent)}
+.walkover-dialog-teams{display:grid;gap:9px}
+.walkover-dialog-team{display:grid;gap:4px;width:100%;padding:13px 14px;border:1px solid var(--line);border-radius:var(--radius-sm);background:var(--surface-2);color:var(--text);text-align:left;cursor:pointer}
+.walkover-dialog-team:hover,.walkover-dialog-team:focus-visible{border-color:var(--accent);background:var(--accent-soft);outline:none}
+.walkover-dialog-team span{color:var(--accent);font:500 8px var(--mono);letter-spacing:.08em}
+.walkover-dialog-team strong{font:600 13px var(--display)}
+.walkover-dialog-actions{display:flex;justify-content:flex-end;gap:8px;flex-wrap:wrap}
+.walkover-dialog-actions .button{margin:0}
+.walkover-dialog-clear{margin-right:auto!important;color:var(--danger)!important;border-color:rgba(255,80,80,.28)!important}
 .standings-mobile-results-heading{margin:9px 0 0;color:var(--muted);font:500 7px var(--mono);letter-spacing:.04em}
 @media(max-width:720px){
   .standings-mobile-results{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:5px;margin-top:6px}

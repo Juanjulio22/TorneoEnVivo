@@ -295,6 +295,18 @@ function groupTable(group, criteria = DEFAULT_RANKING_CRITERIA) {
       if (!winner) continue;
       const loser = winner === a ? b : a;
       const requiredSets = Math.floor(Number(match.setsCount || 3) / 2) + 1;
+      const awardedSets = (match.sets || []).slice(0, requiredSets);
+      const setScores = awardedSets.length === requiredSets ? awardedSets
+        : Array.from({ length: requiredSets }, (_, index) => {
+            const target = Number(match.pointsPerSet?.[index] || ([25, 25, 15, 25, 25][index]));
+            return winner === a ? [target, 0] : [0, target];
+          });
+      const wonA = setScores.filter(set => Number(set[0]) > Number(set[1])).length;
+      const wonB = setScores.filter(set => Number(set[1]) > Number(set[0])).length;
+      const ralliesA = setScores.reduce((sum, set) => sum + Number(set[0]), 0);
+      const ralliesB = setScores.reduce((sum, set) => sum + Number(set[1]), 0);
+      a.setsWon += wonA; a.setsLost += wonB; b.setsWon += wonB; b.setsLost += wonA;
+      a.ralliesWon += ralliesA; a.ralliesLost += ralliesB; b.ralliesWon += ralliesB; b.ralliesLost += ralliesA;
       winner.wins++; loser.losses++;
       winner.points += requiredSets * pointsPerSetWon + (requiredSets - 1) * pointsPerSetLost;
       continue;
@@ -1568,10 +1580,23 @@ async function publishGroupDraft(category) {
     const scheduleMode = data.tournamentSettings?.scheduleMode || 'continuous';
     const startTime = data.tournamentSettings?.scheduleStartTime || '08:00';
     const legs = data.tournamentSettings?.homeAndAway ? 2 : 1;
+    const configuredCourts = [...new Map((data.tournamentSettings?.courts || [])
+      .map(value => String(value || '').trim())
+      .filter(value => value && !['por asignar', 'por definir'].includes(value.toLocaleLowerCase('es')))
+      .map(value => [value.toLocaleLowerCase('es'), value])).values()];
+    const existingCourts = configuredCourts.length ? [] : [...new Set(data.matches
+      .map(match => String(match.court || '').trim())
+      .filter(value => value && !['por asignar', 'por definir'].includes(value.toLocaleLowerCase('es'))))];
+    const courts = configuredCourts.length ? configuredCourts : existingCourts;
+    const fixtureCourts = courts.length ? courts : ['Por asignar'];
     const [[orderRow]] = await connection.execute('SELECT COALESCE(MAX(schedule_order), 0) AS maxOrder FROM matches WHERE tournament_id = ?', [TOURNAMENT_ID]);
     let nextScheduleOrder = Number(orderRow?.maxOrder || 0);
-    let fixtureIndex = 0;
-    for (const [groupName, members] of byGroup) {
+    const groupEntries = [...byGroup.entries()];
+    const laneFixtureCounts = new Map();
+    for (let groupIndex = 0; groupIndex < groupEntries.length; groupIndex++) {
+      const [groupName, members] = groupEntries[groupIndex];
+      const court = fixtureCourts[groupIndex % fixtureCourts.length];
+      const laneKey = court.toLocaleLowerCase('es');
       for (let first = 0; first < members.length; first++) {
         for (let second = first + 1; second < members.length; second++) {
           for (let leg = 0; leg < legs; leg++) {
@@ -1579,20 +1604,22 @@ async function publishGroupDraft(category) {
             const away = leg === 0 ? members[second] : members[first];
             const id = `grp-${crypto.createHash('sha1').update(`${TOURNAMENT_ID}|${category}|${groupName}|${home}|${away}`).digest('hex').slice(0, 28)}`;
             const date = config.sessionDate || scheduledDays[0] || null;
+            const laneIndex = laneFixtureCounts.get(laneKey) || 0;
+            const minuteOffset = laneIndex * 60;
             const slot = scheduleMode === 'by_time'
-              ? scheduleDateTimeFromMinute(scheduleMinuteValue(date, startTime) + fixtureIndex * 60)
-              : { date, time: addMinutesToTime(startTime, fixtureIndex * 60) };
+              ? scheduleDateTimeFromMinute(scheduleMinuteValue(date, startTime) + minuteOffset)
+              : { date, time: addMinutesToTime(startTime, minuteOffset) };
             const targets = [25, 25, 15, 25, 25].map((fallback, index) => Number(config.pointsPerSet?.[index] || fallback));
             await connection.execute(
               `INSERT IGNORE INTO matches
                 (id, tournament_id, team_a_id, team_b_id, court, scheduled_date, scheduled_time, status, status_override,
                  schedule_order, schedule_time_override, sudden_death, is_walkover, round, duration_minutes,
                  sets_count, points_set_1, points_set_2, points_set_3, points_set_4, points_set_5)
-               VALUES (?, ?, ?, ?, 'Por asignar', ?, ?, 'scheduled', FALSE, ?, FALSE, ?, FALSE, 'group', 60, ?, ?, ?, ?, ?, ?)`,
-              [id, TOURNAMENT_ID, home, away, slot.date, `${slot.time}:00`, ++nextScheduleOrder,
+               VALUES (?, ?, ?, ?, ?, ?, ?, 'scheduled', FALSE, ?, FALSE, ?, FALSE, 'group', 60, ?, ?, ?, ?, ?, ?)`,
+              [id, TOURNAMENT_ID, home, away, court, slot.date, `${slot.time}:00`, ++nextScheduleOrder,
                 Boolean(data.tournamentSettings?.suddenDeath), config.setsCount, ...targets]
             );
-            fixtureIndex++;
+            laneFixtureCounts.set(laneKey, laneIndex + 1);
           }
         }
       }
@@ -2366,7 +2393,11 @@ async function handleAPI(request, response, url) {
         try {
           await connection.beginTransaction();
           const [rows] = await connection.execute(
-            'SELECT id, team_a_id AS teamA, team_b_id AS teamB, round, category, is_walkover AS isWalkover, walkover_winner_team_id AS walkoverWinnerTeamId FROM matches WHERE id = ? AND tournament_id = ? FOR UPDATE',
+            `SELECT id, team_a_id AS teamA, team_b_id AS teamB, round, category,
+                    is_walkover AS isWalkover, walkover_winner_team_id AS walkoverWinnerTeamId,
+                    sets_count AS setsCount, points_set_1 AS pointsSet1, points_set_2 AS pointsSet2,
+                    points_set_3 AS pointsSet3, points_set_4 AS pointsSet4, points_set_5 AS pointsSet5
+               FROM matches WHERE id = ? AND tournament_id = ? FOR UPDATE`,
             [matchId, TOURNAMENT_ID]
           );
           const match = rows[0];
@@ -2377,6 +2408,7 @@ async function handleAPI(request, response, url) {
               await connection.rollback();
               return sendJSON(response, 409, { error: 'Solo puedes quitar una marca W de grupos; revisa las llaves si el resultado ya avanzó.' });
             }
+            await connection.execute('DELETE FROM match_sets WHERE match_id = ?', [matchId]);
             await connection.execute(
               'UPDATE matches SET is_walkover = FALSE, walkover_winner_team_id = NULL, status = ?, status_override = FALSE WHERE id = ? AND tournament_id = ?',
               ['scheduled', matchId, TOURNAMENT_ID]
@@ -2414,6 +2446,20 @@ async function handleAPI(request, response, url) {
                 return sendJSON(response, 409, { error: 'No se puede asignar W después de iniciar el marcador.' });
               }
             }
+            const requiredSets = Math.floor(Number(match.setsCount || 3) / 2) + 1;
+            const pointsPerSet = [match.pointsSet1, match.pointsSet2, match.pointsSet3, match.pointsSet4, match.pointsSet5]
+              .map((value, index) => Number(value || ([25, 25, 15, 25, 25][index])));
+            const winnerIsTeamA = winnerTeamId === String(match.teamA);
+            await connection.execute('DELETE FROM match_sets WHERE match_id = ?', [matchId]);
+            for (let setNumber = 1; setNumber <= requiredSets; setNumber++) {
+              const target = pointsPerSet[setNumber - 1] || 25;
+              const pointsA = winnerIsTeamA ? target : 0;
+              const pointsB = winnerIsTeamA ? 0 : target;
+              await connection.execute(
+                'INSERT INTO match_sets (match_id, set_number, points_a, points_b, is_current) VALUES (?, ?, ?, ?, FALSE)',
+                [matchId, setNumber, pointsA, pointsB]
+              );
+            }
             await connection.execute(
               'UPDATE matches SET is_walkover = TRUE, walkover_winner_team_id = ?, status = ?, status_override = TRUE WHERE id = ? AND tournament_id = ?',
               [winnerTeamId, 'final', matchId, TOURNAMENT_ID]
@@ -2441,6 +2487,14 @@ async function handleAPI(request, response, url) {
         await refreshContinuousMatchStatuses();
       }
       return sendJSON(response, 200, result.data ? { data: result.data } : { scoreUpdate: result.scoreUpdate });
+    } catch (error) {
+      console.error(`No se pudo procesar la acción de marcador ${body.action || 'desconocida'} para el partido ${matchId}:`, error);
+      if (!response.headersSent) {
+        const message = body.action === 'walkover' || body.action === 'walkover-clear'
+          ? 'No se pudo completar la marca W. Revisa los registros del servidor para ver el motivo.'
+          : 'No se pudo actualizar el marcador. Revisa los registros del servidor para ver el motivo.';
+        sendJSON(response, error.statusCode || 500, { error: error.statusCode ? error.message : message });
+      }
     } finally {
       scoreRequestsInProgress.delete(matchId);
     }

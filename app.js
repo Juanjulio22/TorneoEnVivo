@@ -611,6 +611,31 @@
     renderPublicBrackets();
   }
 
+  function closeWalkoverDialog() {
+    const dialog = $('#walkover-dialog');
+    if (!dialog) return;
+    if (typeof dialog.close === 'function' && dialog.open) dialog.close();
+    else dialog.removeAttribute('open');
+  }
+
+  function openWalkoverDialog(match) {
+    const dialog = $('#walkover-dialog');
+    const options = $('#walkover-team-options');
+    if (!dialog || !options || !match) return;
+    dialog.dataset.matchId = String(match.id);
+    $('#walkover-match-label').textContent = `${teamName(match.teamA)} vs ${teamName(match.teamB)}`;
+    $('#walkover-current-result').hidden = !match.isWalkover;
+    $('#walkover-current-result').textContent = match.isWalkover
+      ? `Ganador actual por W: ${teamName(match.walkoverWinnerTeamId)}` : '';
+    $('#walkover-clear').hidden = !(match.isWalkover && match.round === 'group');
+    options.innerHTML = [match.teamA, match.teamB].map(teamId =>
+      `<button class="walkover-dialog-team" type="button" data-walkover-choice="${escapeHTML(teamId)}"><span>GANA POR W</span><strong>${escapeHTML(teamName(teamId))}</strong></button>`
+    ).join('');
+    if (typeof dialog.showModal === 'function') {
+      if (!dialog.open) dialog.showModal();
+    } else dialog.setAttribute('open', '');
+  }
+
   function renderReferee() {
     if (!data.setupComplete) {
       refereeAgeFilter = '';
@@ -647,6 +672,7 @@
     const canScore = match.status === 'live' && authRole === 'referee' && !scoreUpdateBusy;
     const canCorrect = match.status === 'live' && authRole === 'referee' && !scoreUpdateBusy;
     const canUndo = authRole === 'referee' && !scoreUpdateBusy && match.undoAvailable;
+    const canManageWalkover = authRole === 'referee' && !scoreUpdateBusy && (match.status !== 'final' || match.isWalkover);
     const walkoverWinner = match.isWalkover && match.walkoverWinnerTeamId
       ? (String(match.walkoverWinnerTeamId) === String(match.teamA) ? 0 : 1) : -1;
     const winner = walkoverWinner >= 0 ? walkoverWinner
@@ -668,7 +694,7 @@
         <button class="score-action score-subtract" data-score="1" data-score-action="subtract" ${canCorrect && current[1] > 0 ? '' : 'disabled'}><strong>Quitar a ${escapeHTML(b)}</strong><span>−</span></button>
       </div>
       <button class="score-undo" data-score-action="undo" ${canUndo ? '' : 'disabled'}>↶ Deshacer el último cambio</button>
-      <div class="walkover-controls"><p class="form-hint">${match.isWalkover ? `Ganador por W: ${escapeHTML(teamName(match.walkoverWinnerTeamId))}` : 'Si un equipo no se presenta, selecciona al ganador por W.'}</p><div class="walkover-actions"><button class="button button-ghost walkover-toggle" data-score-action="walkover" data-walkover-winner="${escapeHTML(match.teamA)}">W · ${escapeHTML(a)}</button><button class="button button-ghost walkover-toggle" data-score-action="walkover" data-walkover-winner="${escapeHTML(match.teamB)}">W · ${escapeHTML(b)}</button>${match.isWalkover && match.round === 'group' ? '<button class="button button-ghost walkover-clear" data-score-action="walkover-clear">Quitar marca W</button>' : ''}</div></div>
+      <div class="walkover-controls"><p class="form-hint">${match.isWalkover ? `Ganador por W: ${escapeHTML(teamName(match.walkoverWinnerTeamId))}` : 'Si un equipo no se presenta, marca el resultado por W.'}</p><div class="walkover-actions"><button class="button button-ghost walkover-toggle" data-walkover-open ${canManageWalkover ? '' : 'disabled'}>Marcar W</button></div></div>
       ${authRole === 'referee' ? `<details class="manual-score-entry">
         <summary>Ingresar marcador escribiendo</summary>
         <form id="manual-score-form" class="manual-score-form">
@@ -1453,7 +1479,7 @@
     if (!apiMode || authRole !== 'referee' || scoreUpdateBusy) return;
     const matchId = selectedMatchId;
     scoreUpdateBusy = true;
-    $$('#ref-scoreboard [data-score-action], #manual-score-form button, #manual-score-form input').forEach(control => { control.disabled = true; });
+    $$('#ref-scoreboard [data-score-action], #ref-scoreboard [data-walkover-open], #manual-score-form button, #manual-score-form input').forEach(control => { control.disabled = true; });
     try {
       const response = await fetch(action === 'undo' ? '/api/score/undo-request' : '/api/score', { method: 'POST', headers: { 'Content-Type': 'application/json' }, credentials: 'same-origin', body: JSON.stringify(action === 'undo' ? { matchId } : { matchId, side, action, ...(winnerTeamId ? { winnerTeamId } : {}) }) });
       if (response.status === 401 || response.status === 403) { sessionExpired('referee'); return; }
@@ -1462,7 +1488,7 @@
       if (action === 'undo') { showToast('Solicitud enviada al organizador para confirmación.'); return; }
       if (!applyScoreUpdate(scoreResult)) { await refreshData(); return; }
       renderAll();
-      showToast(action === 'undo' ? 'Se deshizo el último cambio.' : action === 'subtract' ? 'Punto quitado.' : action.startsWith('walkover') ? 'Marca W actualizada.' : 'Punto agregado.');
+      showToast(action === 'undo' ? 'Se deshizo el último cambio.' : action === 'subtract' ? 'Punto quitado.' : action === 'walkover-clear' ? 'Se quitó la marca W.' : action === 'walkover' ? 'W registrada: marcador máximo para el ganador y 0 para el rival.' : 'Punto agregado.');
     } catch (error) {
       showToast(error.message || 'No hay conexión con el servidor.');
     } finally {
@@ -1540,6 +1566,30 @@
 
   document.addEventListener('click', event => {
     if (event.target.closest('#auth-close') || event.target.id === 'auth-modal') { closeAuth(); return; }
+    const walkoverOpen = event.target.closest('[data-walkover-open]');
+    if (walkoverOpen) {
+      const match = data.matches.find(item => String(item.id) === String(selectedMatchId));
+      if (match) openWalkoverDialog(match);
+      return;
+    }
+    const walkoverChoice = event.target.closest('[data-walkover-choice]');
+    if (walkoverChoice) {
+      const matchId = $('#walkover-dialog')?.dataset.matchId || '';
+      if (!data.matches.some(match => String(match.id) === matchId)) { closeWalkoverDialog(); showToast('No se encontró el partido.'); return; }
+      selectedMatchId = matchId;
+      const winnerTeamId = walkoverChoice.dataset.walkoverChoice;
+      closeWalkoverDialog();
+      updateScore(null, 'walkover', winnerTeamId);
+      return;
+    }
+    if (event.target.closest('[data-walkover-close]')) { closeWalkoverDialog(); return; }
+    if (event.target.closest('#walkover-clear')) {
+      const matchId = $('#walkover-dialog')?.dataset.matchId || '';
+      if (matchId) selectedMatchId = matchId;
+      closeWalkoverDialog();
+      updateScore(null, 'walkover-clear');
+      return;
+    }
     const refereeMatchOption = event.target.closest('[data-referee-match]');
     if (refereeMatchOption) { selectedMatchId = refereeMatchOption.dataset.refereeMatch; renderReferee(); return; }
     if (event.target.closest('#admin-add-tournament-day')) { addAdminTournamentDay(); return; }

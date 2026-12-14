@@ -342,6 +342,19 @@
         <button class="button button-primary auth-submit" type="submit"><span id="auth-submit-label">Continuar</span> <span aria-hidden="true">↗</span></button>
       </form>
     </div>
+    <dialog id="walkover-dialog" class="walkover-dialog" aria-labelledby="walkover-dialog-title">
+      <div class="walkover-dialog-content">
+        <p class="walkover-dialog-eyebrow">RESULTADO DEL PARTIDO</p>
+        <h2 id="walkover-dialog-title">¿Qué equipo gana por W?</h2>
+        <p id="walkover-match-label" class="walkover-dialog-match"></p>
+        <p id="walkover-current-result" class="walkover-dialog-current" hidden></p>
+        <div id="walkover-team-options" class="walkover-dialog-teams"></div>
+        <div class="walkover-dialog-actions">
+          <button id="walkover-clear" class="button button-ghost walkover-dialog-clear" type="button" hidden>Quitar marca W</button>
+          <button class="button button-ghost" type="button" data-walkover-close>Cancelar</button>
+        </div>
+      </div>
+    </dialog>
     <div id="toast" class="toast" role="status" aria-live="polite"></div>
     <script src="app.js" defer></script>
   </body>
