@@ -51,6 +51,19 @@ PREPARE migration_stmt FROM @migration_sql;
 EXECUTE migration_stmt;
 DEALLOCATE PREPARE migration_stmt;
 
+SET @has_match_leg_number = (
+  SELECT COUNT(*) FROM information_schema.columns
+   WHERE table_schema = DATABASE() AND table_name = 'matches' AND column_name = 'leg_number'
+);
+SET @migration_sql = IF(
+  @has_match_leg_number = 0,
+  'ALTER TABLE matches ADD COLUMN leg_number TINYINT UNSIGNED NOT NULL DEFAULT 1 AFTER round',
+  'SELECT 1'
+);
+PREPARE migration_stmt FROM @migration_sql;
+EXECUTE migration_stmt;
+DEALLOCATE PREPARE migration_stmt;
+
 SET @has_court_order_index = (
   SELECT COUNT(*) FROM information_schema.statistics
    WHERE table_schema = DATABASE() AND table_name = 'matches' AND index_name = 'ix_matches_tournament_court_order'
@@ -87,3 +100,21 @@ JOIN tmp_match_schedule_order AS ordered_matches
  WHERE m.schedule_order = 0;
 SET SQL_SAFE_UPDATES = @schedule_safe_updates;
 DROP TEMPORARY TABLE IF EXISTS tmp_match_schedule_order;
+
+-- Identifica como vuelta el segundo partido de cada pareja de ida y vuelta ya programada.
+SET @leg_safe_updates = @@SQL_SAFE_UPDATES;
+SET SQL_SAFE_UPDATES = 0;
+UPDATE matches AS return_leg
+JOIN matches AS first_leg
+  ON first_leg.tournament_id = return_leg.tournament_id
+ AND first_leg.team_a_id = return_leg.team_b_id
+ AND first_leg.team_b_id = return_leg.team_a_id
+ AND first_leg.round = 'group'
+ AND first_leg.id LIKE 'grp-%'
+ AND return_leg.id LIKE 'grp-%'
+ AND (first_leg.schedule_order < return_leg.schedule_order
+      OR (first_leg.schedule_order = return_leg.schedule_order AND first_leg.id < return_leg.id))
+   SET return_leg.leg_number = 2
+ WHERE return_leg.round = 'group'
+   AND return_leg.leg_number <> 2;
+SET SQL_SAFE_UPDATES = @leg_safe_updates;

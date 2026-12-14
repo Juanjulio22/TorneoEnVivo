@@ -12,7 +12,7 @@ Aplicación web para administrar torneos de vóley. Al crear el torneo, el organ
 ## Preparar la base de datos
 
 1. En MySQL Workbench ejecuta `schema.mysql.sql` para crear la base `mega_weekend` y sus tablas.
-2. Si ya tienes una base de datos usada por una versión anterior, haz una copia de seguridad y ejecuta `MIGRATION-REQUERIMIENTOS.sql`, `MIGRATION-CUENTA-Y-CORREO.sql`, `MIGRATION-LLAVES.sql`, `MIGRATION-CLASIFICACION-ETAPAS.sql`, `MIGRATION-PROGRAMACION-ARBITRAJE.sql`, `MIGRATION-PUNTOS-W-VALIDACION.sql` y `MIGRATION-PROGRAMACION-CORRIDA-HORARIOS.sql`. Las migraciones agregan los campos necesarios sin borrar equipos, partidos ni marcadores. La migración también agrega el registro de canchas del torneo. En el formulario de creación se pueden guardar sus nombres junto a las fechas y esos nombres quedan disponibles al asignar partidos.
+2. Si ya tienes una base de datos usada por una versión anterior, haz una copia de seguridad y ejecuta `MIGRATION-REQUERIMIENTOS.sql`, `MIGRATION-CUENTA-Y-CORREO.sql`, `MIGRATION-LLAVES.sql`, `MIGRATION-CLASIFICACION-ETAPAS.sql`, `MIGRATION-PROGRAMACION-ARBITRAJE.sql`, `MIGRATION-PUNTOS-W-VALIDACION.sql` y `MIGRATION-PROGRAMACION-CORRIDA-HORARIOS.sql`. Las migraciones agregan los campos necesarios sin borrar equipos, partidos ni marcadores. La migración agrega el registro de canchas del torneo, el número de ida o vuelta para los partidos y ajusta la clasificación para sumar puntos una vez por victoria o derrota del partido completo. En el formulario de creación se pueden guardar sus nombres junto a las fechas y esos nombres quedan disponibles al asignar partidos.
 3. Crea un usuario de aplicación con permisos `SELECT`, `INSERT`, `UPDATE` y `DELETE` sobre `mega_weekend`.
 
 La base debe estar preparada antes de iniciar el servidor. Las claves de acceso se almacenan como hashes scrypt.
@@ -51,7 +51,7 @@ El árbitro puede asignar un W y elegir cuál equipo gana; el partido queda fina
 
 ## Tabla de posiciones
 
-Al crear el torneo, el organizador define cuántos puntos se asignan por set ganado y por set perdido. La tabla ordena por rendimiento (puntos), luego por coeficiente de puntos (cociente de tantos) y por coeficiente de sets; el organizador puede ajustar ese orden. En celular, cada equipo muestra sus partidos jugados enumerados y el resultado frente a cada rival; la tabla completa permanece en pantallas amplias.
+Al crear el torneo, el organizador define cuántos puntos se asignan por partido ganado y por partido perdido, sin multiplicarlos por los sets. La tabla ordena por rendimiento (puntos), luego por coeficiente de puntos (cociente de tantos) y por coeficiente de sets; el organizador puede ajustar ese orden. En celular, cada equipo muestra sus partidos jugados enumerados y el resultado frente a cada rival; la tabla completa permanece en pantallas amplias.
 
 ## Llaves de eliminación
 

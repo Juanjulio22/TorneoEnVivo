@@ -50,7 +50,7 @@ const organizerEmailChallenges = new Map();
 const organizerCodeRequests = new Map();
 const DEFAULT_RANKING_CRITERIA = ['performance', 'points', 'sets'];
 const VALID_RANKING_CRITERIA = new Set(DEFAULT_RANKING_CRITERIA);
-let data = { setupComplete: false, teams: [], matches: [], groups: [], groupConfigs: [], brackets: [], tournamentName: '', tournamentSettings: { branches: [], ageCategories: [], days: [], setsCount: 3, pointsPerSet: [25, 25, 15, 25, 25], pointsPerSetWon: 1, pointsPerSetLost: 0, bracketSettings: { qualifiersPerGroup: 2, rankingCriteria: DEFAULT_RANKING_CRITERIA }, courts: [] } };
+let data = { setupComplete: false, teams: [], matches: [], groups: [], groupConfigs: [], brackets: [], tournamentName: '', tournamentSettings: { branches: [], ageCategories: [], days: [], setsCount: 3, pointsPerSet: [25, 25, 15, 25, 25], pointsPerMatchWon: 1, pointsPerMatchLost: 0, bracketSettings: { qualifiersPerGroup: 2, rankingCriteria: DEFAULT_RANKING_CRITERIA }, courts: [] } };
 const testUsers = { admin: null, referee: null };
 
 async function hashPassword(password, salt = crypto.randomBytes(16)) {
@@ -125,8 +125,8 @@ async function readTournamentData(connection = pool) {
             age_categories AS ageCategories, tournament_days AS days, tournament_courts AS courts, sets_count AS setsCount,
             schedule_mode AS scheduleMode, TIME_FORMAT(schedule_start_time, '%H:%i') AS scheduleStartTime,
             home_and_away AS homeAndAway, sudden_death AS suddenDeath,
-            bracket_settings AS bracketSettings, points_per_set_won AS pointsPerSetWon,
-            points_per_set_lost AS pointsPerSetLost,
+            bracket_settings AS bracketSettings, points_per_set_won AS pointsPerMatchWon,
+            points_per_set_lost AS pointsPerMatchLost,
             points_set_1 AS pointsSet1, points_set_2 AS pointsSet2, points_set_3 AS pointsSet3,
             points_set_4 AS pointsSet4, points_set_5 AS pointsSet5
        FROM tournaments WHERE id = ?`, [TOURNAMENT_ID]
@@ -136,7 +136,7 @@ async function readTournamentData(connection = pool) {
     days: jsonIds(tournament?.days), courts: jsonIds(tournament?.courts), setsCount: Number(tournament?.setsCount || 3),
     scheduleMode: tournament?.scheduleMode || 'continuous', scheduleStartTime: tournament?.scheduleStartTime || '08:00',
     homeAndAway: Boolean(tournament?.homeAndAway), suddenDeath: Boolean(tournament?.suddenDeath),
-    pointsPerSetWon: Number(tournament?.pointsPerSetWon ?? 1), pointsPerSetLost: Number(tournament?.pointsPerSetLost ?? 0),
+    pointsPerMatchWon: Number(tournament?.pointsPerMatchWon ?? 1), pointsPerMatchLost: Number(tournament?.pointsPerMatchLost ?? 0),
     pointsPerSet: [Number(tournament?.pointsSet1 || 25), Number(tournament?.pointsSet2 || 25), Number(tournament?.pointsSet3 || 15), Number(tournament?.pointsSet4 || 25), Number(tournament?.pointsSet5 || 25)],
     bracketSettings: normalizeBracketSettings(tournament?.bracketSettings)
   };
@@ -154,7 +154,7 @@ async function readTournamentData(connection = pool) {
             m.status_override AS statusOverride, m.schedule_order AS scheduleOrder,
             m.schedule_time_override AS scheduleTimeOverride, m.sudden_death AS suddenDeath, m.is_walkover AS isWalkover,
              m.walkover_winner_team_id AS walkoverWinnerTeamId, m.round, m.duration_minutes AS durationMinutes,
-            m.sets_count AS setsCount, m.points_set_1 AS pointsSet1, m.points_set_2 AS pointsSet2,
+            m.leg_number AS legNumber, m.sets_count AS setsCount, m.points_set_1 AS pointsSet1, m.points_set_2 AS pointsSet2,
             m.points_set_3 AS pointsSet3, m.points_set_4 AS pointsSet4, m.points_set_5 AS pointsSet5
        FROM matches m
        JOIN teams ta ON ta.id = m.team_a_id
@@ -229,6 +229,7 @@ async function readTournamentData(connection = pool) {
       scheduleOrder: Number(match.scheduleOrder || 0), scheduleTimeOverride: Boolean(match.scheduleTimeOverride),
       suddenDeath: Boolean(match.suddenDeath), isWalkover: Boolean(match.isWalkover), walkoverWinnerTeamId: String(match.walkoverWinnerTeamId || ''), round: match.round,
       durationMinutes: Number(match.durationMinutes),
+      legNumber: Number(match.legNumber || 1),
       setsCount: Number(match.setsCount || 3),
       pointsPerSet: [Number(match.pointsSet1), Number(match.pointsSet2), Number(match.pointsSet3), Number(match.pointsSet4 || 25), Number(match.pointsSet5 || 25)],
       sets: setsByMatch.get(match.id) || [], undoAvailable: undoAvailable.has(String(match.id))
@@ -280,8 +281,8 @@ function compareRankingRows(a, b, criteria = DEFAULT_RANKING_CRITERIA) {
 function groupTable(group, criteria = DEFAULT_RANKING_CRITERIA) {
   const ids = new Set(group.teams.map(team => String(team.id)));
   const rows = new Map(group.teams.map(team => [String(team.id), { ...team, played: 0, wins: 0, losses: 0, points: 0, setsWon: 0, setsLost: 0, ralliesWon: 0, ralliesLost: 0 }]));
-  const pointsPerSetWon = Number(data.tournamentSettings?.pointsPerSetWon ?? 1);
-  const pointsPerSetLost = Number(data.tournamentSettings?.pointsPerSetLost ?? 0);
+  const pointsPerMatchWon = Number(data.tournamentSettings?.pointsPerMatchWon ?? 1);
+  const pointsPerMatchLost = Number(data.tournamentSettings?.pointsPerMatchLost ?? 0);
   const matches = data.matches.filter(item => item.round === 'group' && item.category === group.category
     && item.status === 'final' && ids.has(String(item.teamA)) && ids.has(String(item.teamB))
     && (item.isWalkover ? Boolean(item.walkoverWinnerTeamId) : item.sets?.length));
@@ -308,7 +309,8 @@ function groupTable(group, criteria = DEFAULT_RANKING_CRITERIA) {
       a.setsWon += wonA; a.setsLost += wonB; b.setsWon += wonB; b.setsLost += wonA;
       a.ralliesWon += ralliesA; a.ralliesLost += ralliesB; b.ralliesWon += ralliesB; b.ralliesLost += ralliesA;
       winner.wins++; loser.losses++;
-      winner.points += requiredSets * pointsPerSetWon + (requiredSets - 1) * pointsPerSetLost;
+      winner.points += pointsPerMatchWon;
+      loser.points += pointsPerMatchLost;
       continue;
     }
     const wonA = match.sets.filter(set => Number(set[0]) > Number(set[1])).length;
@@ -318,10 +320,13 @@ function groupTable(group, criteria = DEFAULT_RANKING_CRITERIA) {
     const ralliesB = match.sets.reduce((sum, set) => sum + Number(set[1]), 0);
     a.setsWon += wonA; a.setsLost += wonB; b.setsWon += wonB; b.setsLost += wonA;
     a.ralliesWon += ralliesA; a.ralliesLost += ralliesB; b.ralliesWon += ralliesB; b.ralliesLost += ralliesA;
-    a.points += wonA * pointsPerSetWon + wonB * pointsPerSetLost;
-    b.points += wonB * pointsPerSetWon + wonA * pointsPerSetLost;
-    if (wonA > wonB) { a.wins++; b.losses++; }
-    else { b.wins++; a.losses++; }
+    if (wonA > wonB) {
+      a.wins++; b.losses++;
+      a.points += pointsPerMatchWon; b.points += pointsPerMatchLost;
+    } else {
+      b.wins++; a.losses++;
+      b.points += pointsPerMatchWon; a.points += pointsPerMatchLost;
+    }
   }
   return [...rows.values()].sort((a, b) => compareRankingRows(a, b, criteria));
 }
@@ -1613,11 +1618,11 @@ async function publishGroupDraft(category) {
             await connection.execute(
               `INSERT IGNORE INTO matches
                 (id, tournament_id, team_a_id, team_b_id, court, scheduled_date, scheduled_time, status, status_override,
-                 schedule_order, schedule_time_override, sudden_death, is_walkover, round, duration_minutes,
+                 schedule_order, schedule_time_override, sudden_death, is_walkover, round, leg_number, duration_minutes,
                  sets_count, points_set_1, points_set_2, points_set_3, points_set_4, points_set_5)
-               VALUES (?, ?, ?, ?, ?, ?, ?, 'scheduled', FALSE, ?, FALSE, ?, FALSE, 'group', 60, ?, ?, ?, ?, ?, ?)`,
+               VALUES (?, ?, ?, ?, ?, ?, ?, 'scheduled', FALSE, ?, FALSE, ?, FALSE, 'group', ?, 60, ?, ?, ?, ?, ?, ?)`,
               [id, TOURNAMENT_ID, home, away, court, slot.date, `${slot.time}:00`, ++nextScheduleOrder,
-                Boolean(data.tournamentSettings?.suddenDeath), config.setsCount, ...targets]
+                Boolean(data.tournamentSettings?.suddenDeath), leg + 1, config.setsCount, ...targets]
             );
             laneFixtureCounts.set(laneKey, laneIndex + 1);
           }
@@ -1664,8 +1669,10 @@ async function createTournament(body) {
   if (courts.length > 30) return { status: 400, error: 'Puedes registrar hasta 30 canchas.' };
   const setsCount = Number(body?.setsCount);
   const pointsPerSet = Array.isArray(body?.pointsPerSet) ? body.pointsPerSet.map(Number) : [];
-  const pointsPerSetWon = body?.pointsPerSetWon === undefined ? 1 : Number(body.pointsPerSetWon);
-  const pointsPerSetLost = body?.pointsPerSetLost === undefined ? 0 : Number(body.pointsPerSetLost);
+  const pointsPerMatchWon = body?.pointsPerMatchWon === undefined
+    ? (body?.pointsPerSetWon === undefined ? 1 : Number(body.pointsPerSetWon)) : Number(body.pointsPerMatchWon);
+  const pointsPerMatchLost = body?.pointsPerMatchLost === undefined
+    ? (body?.pointsPerSetLost === undefined ? 0 : Number(body.pointsPerSetLost)) : Number(body.pointsPerMatchLost);
   const bracketSettingsInput = body?.bracketSettings && typeof body.bracketSettings === 'object' ? body.bracketSettings : {};
   const scheduleMode = ['continuous', 'by_time'].includes(body?.scheduleMode) ? body.scheduleMode : 'continuous';
   const scheduleStartTime = typeof body?.scheduleStartTime === 'string' ? body.scheduleStartTime : '08:00';
@@ -1680,7 +1687,7 @@ async function createTournament(body) {
   if (scheduleMode === 'by_time' && (!/^\d{2}:\d{2}$/.test(scheduleStartTime) || Number(scheduleStartTime.slice(0, 2)) > 23 || Number(scheduleStartTime.slice(3)) > 59)) return { status: 400, error: 'Indica una hora válida para los primeros partidos.' };
   if (![1, 3, 5].includes(setsCount)) return { status: 400, error: 'El formato disponible es de 1, 3 o 5 sets.' };
   if (pointsPerSet.length !== setsCount || pointsPerSet.some(points => !Number.isInteger(points) || points < 1 || points > 97)) return { status: 400, error: 'Indica entre 1 y 97 puntos para cada set seleccionado.' };
-  if (![pointsPerSetWon, pointsPerSetLost].every(points => Number.isInteger(points) && points >= 0 && points <= 99)) return { status: 400, error: 'Los puntos por set ganado y perdido deben ser enteros entre 0 y 99.' };
+  if (![pointsPerMatchWon, pointsPerMatchLost].every(points => Number.isInteger(points) && points >= 0 && points <= 99)) return { status: 400, error: 'Los puntos por partido ganado y perdido deben ser enteros entre 0 y 99.' };
   if (!Number.isInteger(qualifiersPerGroup) || qualifiersPerGroup < 1 || qualifiersPerGroup > 8) return { status: 400, error: 'Elige entre 1 y 8 equipos clasificados por grupo.' };
   if (bracketSettingsInput.rankingCriteria !== undefined
     && (!Array.isArray(bracketSettingsInput.rankingCriteria)
@@ -1699,7 +1706,7 @@ async function createTournament(body) {
          selected_branches = ?, age_categories = ?, tournament_days = ?, tournament_courts = ?, bracket_settings = ?, points_per_set_won = ?, points_per_set_lost = ?, schedule_mode = ?, schedule_start_time = ?, home_and_away = ?, sudden_death = ?, sets_count = ?,
          points_set_1 = ?, points_set_2 = ?, points_set_3 = ?, points_set_4 = ?, points_set_5 = ?, status = 'active'
        WHERE id = ?`,
-      [name, `${slugBase}-${TOURNAMENT_ID}`, JSON.stringify(branches), JSON.stringify(ageCategories), JSON.stringify(days), JSON.stringify(courts), JSON.stringify({ qualifiersPerGroup, rankingCriteria }), pointsPerSetWon, pointsPerSetLost, scheduleMode, scheduleStartTime, homeAndAway, suddenDeath, setsCount, ...targets, TOURNAMENT_ID]
+      [name, `${slugBase}-${TOURNAMENT_ID}`, JSON.stringify(branches), JSON.stringify(ageCategories), JSON.stringify(days), JSON.stringify(courts), JSON.stringify({ qualifiersPerGroup, rankingCriteria }), pointsPerMatchWon, pointsPerMatchLost, scheduleMode, scheduleStartTime, homeAndAway, suddenDeath, setsCount, ...targets, TOURNAMENT_ID]
     );
     await connection.commit();
     data = await readTournamentData();
