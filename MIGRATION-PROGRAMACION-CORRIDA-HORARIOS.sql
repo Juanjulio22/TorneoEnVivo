@@ -51,8 +51,25 @@ PREPARE migration_stmt FROM @migration_sql;
 EXECUTE migration_stmt;
 DEALLOCATE PREPARE migration_stmt;
 
-SET @schedule_order_counter = (SELECT COALESCE(MAX(schedule_order), 0) FROM matches);
-UPDATE matches
-   SET schedule_order = (@schedule_order_counter := @schedule_order_counter + 1)
+-- Asigna un orden estable a las filas antiguas sin asignar y leer la misma variable dentro del UPDATE.
+SET @schedule_order_offset = (SELECT COALESCE(MAX(schedule_order), 0) FROM matches);
+SET @schedule_safe_updates = @@SQL_SAFE_UPDATES;
+DROP TEMPORARY TABLE IF EXISTS tmp_match_schedule_order;
+CREATE TEMPORARY TABLE tmp_match_schedule_order (
+  sequence_id BIGINT UNSIGNED NOT NULL AUTO_INCREMENT,
+  match_id VARCHAR(80) NOT NULL,
+  PRIMARY KEY (sequence_id),
+  UNIQUE KEY uq_tmp_match_schedule_order_match (match_id)
+) ENGINE=InnoDB;
+INSERT INTO tmp_match_schedule_order (match_id)
+SELECT id
+  FROM matches
  WHERE schedule_order = 0
  ORDER BY tournament_id, scheduled_date IS NULL, scheduled_date, scheduled_time, id;
+SET SQL_SAFE_UPDATES = 0;
+UPDATE matches AS m
+JOIN tmp_match_schedule_order AS ordered_matches ON ordered_matches.match_id = m.id
+   SET m.schedule_order = @schedule_order_offset + ordered_matches.sequence_id
+ WHERE m.schedule_order = 0;
+SET SQL_SAFE_UPDATES = @schedule_safe_updates;
+DROP TEMPORARY TABLE IF EXISTS tmp_match_schedule_order;
