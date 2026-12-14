@@ -12,6 +12,19 @@ PREPARE migration_stmt FROM @migration_sql;
 EXECUTE migration_stmt;
 DEALLOCATE PREPARE migration_stmt;
 
+SET @has_tournament_courts = (
+  SELECT COUNT(*) FROM information_schema.columns
+   WHERE table_schema = DATABASE() AND table_name = 'tournaments' AND column_name = 'tournament_courts'
+);
+SET @migration_sql = IF(
+  @has_tournament_courts = 0,
+  'ALTER TABLE tournaments ADD COLUMN tournament_courts JSON NULL AFTER tournament_days',
+  'SELECT 1'
+);
+PREPARE migration_stmt FROM @migration_sql;
+EXECUTE migration_stmt;
+DEALLOCATE PREPARE migration_stmt;
+
 SET @has_schedule_order = (
   SELECT COUNT(*) FROM information_schema.columns
    WHERE table_schema = DATABASE() AND table_name = 'matches' AND column_name = 'schedule_order'

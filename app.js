@@ -37,6 +37,7 @@
   let configBusy = false;
   let tournamentSetupBusy = false;
   let tournamentDays = [];
+  let tournamentCourts = [];
   let selectedMatchId = '';
   let refereeAgeFilter = '';
   let refereeBranchFilter = '';
@@ -103,9 +104,10 @@
     const entered = String(value || '').trim();
     const folded = entered.toLocaleLowerCase('es');
     if (!entered || ['por asignar', 'por definir'].includes(folded)) return entered;
-    return data.matches.find(match => String(match.id) !== String(excludedMatchId)
-      && !['por asignar', 'por definir'].includes(String(match.court || '').trim().toLocaleLowerCase('es'))
-      && String(match.court || '').trim().toLocaleLowerCase('es') === folded)?.court || entered;
+    return (data.tournamentSettings?.courts || []).find(court => String(court).trim().toLocaleLowerCase('es') === folded)
+      || data.matches.find(match => String(match.id) !== String(excludedMatchId)
+        && !['por asignar', 'por definir'].includes(String(match.court || '').trim().toLocaleLowerCase('es'))
+        && String(match.court || '').trim().toLocaleLowerCase('es') === folded)?.court || entered;
   }
   const AGE_CATEGORIES = ['mini', 'infantil', 'menores', 'juvenil', 'mayores'];
   const BRANCHES = ['femenino', 'masculino', 'mixto'];
@@ -804,7 +806,8 @@
   }
 
   function renderAdminSchedule() {
-    const courtNames = [...new Map(data.matches.map(match => String(match.court || '').trim())
+    const courtNames = [...new Map([...(data.tournamentSettings?.courts || []), ...data.matches.map(match => String(match.court || '').trim())]
+      .map(name => String(name || '').trim())
       .filter(name => name && !['por asignar', 'por definir'].includes(name.toLocaleLowerCase('es')))
       .map(name => [name.toLocaleLowerCase('es'), name])).values()]
       .sort((a, b) => a.localeCompare(b, 'es'));
@@ -840,6 +843,7 @@
     if (!hasTournament) {
       if ($('#setup-set-targets') && !$('#setup-set-targets').childElementCount) syncPointFields($('#tournament-setup-form'), '#setup-set-targets', 'setup');
       renderTournamentDays();
+      renderTournamentCourts();
       return;
     }
     $('#admin-match-count').textContent = String(data.matches.length);
@@ -952,6 +956,12 @@
     const list = $('#tournament-day-list');
     if (!list) return;
     list.innerHTML = tournamentDays.map(day => `<span class="tournament-day-chip">${escapeHTML(shortDate(day))}<button type="button" data-remove-tournament-day="${escapeHTML(day)}" aria-label="Quitar ${escapeHTML(shortDate(day))}">×</button></span>`).join('') || '<span class="form-hint">Agrega uno o varios días para programar los partidos.</span>';
+  }
+
+  function renderTournamentCourts() {
+    const list = $('#tournament-court-list');
+    if (!list) return;
+    list.innerHTML = tournamentCourts.map(court => `<span class="tournament-day-chip">${escapeHTML(court)}<button type="button" data-remove-tournament-court="${escapeHTML(court)}" aria-label="Quitar ${escapeHTML(court)}">×</button></span>`).join('') || '<span class="form-hint">Agrega los nombres de las canchas disponibles.</span>';
   }
 
   function selectedParticipantIds() {
@@ -1392,7 +1402,7 @@
     try {
       const response = await fetch('/api/admin/tournament', {
         method: 'POST', credentials: 'same-origin', headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ name, branches, ageCategories, days: tournamentDays, setsCount, pointsPerSet, pointsPerSetWon, pointsPerSetLost, scheduleMode, scheduleStartTime, homeAndAway: form.elements.homeAndAway.value === 'true', suddenDeath: Number(form.elements.suddenDeath.value), bracketSettings: { qualifiersPerGroup, rankingCriteria } })
+        body: JSON.stringify({ name, branches, ageCategories, days: tournamentDays, courts: tournamentCourts, setsCount, pointsPerSet, pointsPerSetWon, pointsPerSetLost, scheduleMode, scheduleStartTime, homeAndAway: form.elements.homeAndAway.value === 'true', suddenDeath: Number(form.elements.suddenDeath.value), bracketSettings: { qualifiersPerGroup, rankingCriteria } })
       });
       if (response.status === 401 || response.status === 403) { sessionExpired('admin'); return; }
       if (!response.ok) throw new Error(await errorMessage(response, 'No se pudo crear el torneo.'));
@@ -1400,6 +1410,7 @@
       adminGroupAssignments = [];
       adminGroupConfigurations = [];
       tournamentDays = [];
+      tournamentCourts = [];
       form.reset();
       form.elements.setsCount.value = '3';
       syncScheduleModeFields(form);
@@ -1430,6 +1441,7 @@
       adminGroupConfigurations = [];
       adminReferees = [];
       tournamentDays = [];
+      tournamentCourts = [];
       renderAll();
       setView('admin');
       showToast('Torneo eliminado. El organizador puede crear otro desde cero.');
@@ -1544,6 +1556,26 @@
     }
     const removeTournamentDay = event.target.closest('[data-remove-tournament-day]');
     if (removeTournamentDay) { tournamentDays = tournamentDays.filter(day => day !== removeTournamentDay.dataset.removeTournamentDay); renderTournamentDays(); return; }
+    if (event.target.closest('#add-tournament-court')) {
+      const input = $('#tournament-court-input');
+      const court = input.value.trim();
+      if (!court) { showToast('Escribe el nombre de la cancha.'); return; }
+      if (court.length > 45) { showToast('El nombre de la cancha no puede superar 45 caracteres.'); return; }
+      if (tournamentCourts.some(item => item.toLocaleLowerCase('es') === court.toLocaleLowerCase('es'))) {
+        showToast('Esa cancha ya está agregada.'); return;
+      }
+      if (tournamentCourts.length >= 30) { showToast('Puedes agregar hasta 30 canchas.'); return; }
+      tournamentCourts.push(court);
+      input.value = '';
+      renderTournamentCourts();
+      return;
+    }
+    const removeTournamentCourt = event.target.closest('[data-remove-tournament-court]');
+    if (removeTournamentCourt) {
+      tournamentCourts = tournamentCourts.filter(court => court !== removeTournamentCourt.dataset.removeTournamentCourt);
+      renderTournamentCourts();
+      return;
+    }
     if (event.target.closest('#delete-tournament')) { deleteTournament(); return; }
     const bracketDeleteButton = event.target.closest('[data-delete-bracket]');
     if (bracketDeleteButton) { deleteAdminBracket(bracketDeleteButton.dataset.deleteBracket); return; }

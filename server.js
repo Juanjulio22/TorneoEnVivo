@@ -50,7 +50,7 @@ const organizerEmailChallenges = new Map();
 const organizerCodeRequests = new Map();
 const DEFAULT_RANKING_CRITERIA = ['performance', 'points', 'sets'];
 const VALID_RANKING_CRITERIA = new Set(DEFAULT_RANKING_CRITERIA);
-let data = { setupComplete: false, teams: [], matches: [], groups: [], groupConfigs: [], brackets: [], tournamentName: '', tournamentSettings: { branches: [], ageCategories: [], days: [], setsCount: 3, pointsPerSet: [25, 25, 15, 25, 25], pointsPerSetWon: 1, pointsPerSetLost: 0, bracketSettings: { qualifiersPerGroup: 2, rankingCriteria: DEFAULT_RANKING_CRITERIA } } };
+let data = { setupComplete: false, teams: [], matches: [], groups: [], groupConfigs: [], brackets: [], tournamentName: '', tournamentSettings: { branches: [], ageCategories: [], days: [], setsCount: 3, pointsPerSet: [25, 25, 15, 25, 25], pointsPerSetWon: 1, pointsPerSetLost: 0, bracketSettings: { qualifiersPerGroup: 2, rankingCriteria: DEFAULT_RANKING_CRITERIA }, courts: [] } };
 const testUsers = { admin: null, referee: null };
 
 async function hashPassword(password, salt = crypto.randomBytes(16)) {
@@ -122,7 +122,7 @@ function parseBracketJSON(value) {
 async function readTournamentData(connection = pool) {
   const [[tournament]] = await connection.execute(
     `SELECT name, setup_complete AS setupComplete, selected_branches AS branches,
-            age_categories AS ageCategories, tournament_days AS days, sets_count AS setsCount,
+            age_categories AS ageCategories, tournament_days AS days, tournament_courts AS courts, sets_count AS setsCount,
             schedule_mode AS scheduleMode, TIME_FORMAT(schedule_start_time, '%H:%i') AS scheduleStartTime,
             home_and_away AS homeAndAway, sudden_death AS suddenDeath,
             bracket_settings AS bracketSettings, points_per_set_won AS pointsPerSetWon,
@@ -133,7 +133,7 @@ async function readTournamentData(connection = pool) {
   );
   const tournamentSettings = {
     branches: jsonIds(tournament?.branches), ageCategories: jsonIds(tournament?.ageCategories),
-    days: jsonIds(tournament?.days), setsCount: Number(tournament?.setsCount || 3),
+    days: jsonIds(tournament?.days), courts: jsonIds(tournament?.courts), setsCount: Number(tournament?.setsCount || 3),
     scheduleMode: tournament?.scheduleMode || 'continuous', scheduleStartTime: tournament?.scheduleStartTime || '08:00',
     homeAndAway: Boolean(tournament?.homeAndAway), suddenDeath: Boolean(tournament?.suddenDeath),
     pointsPerSetWon: Number(tournament?.pointsPerSetWon ?? 1), pointsPerSetLost: Number(tournament?.pointsPerSetLost ?? 0),
@@ -1625,6 +1625,16 @@ async function createTournament(body) {
   const branches = Array.isArray(body?.branches) ? [...new Set(body.branches.map(String))] : [];
   const ageCategories = Array.isArray(body?.ageCategories) ? [...new Set(body.ageCategories.map(String))] : [];
   const days = normalizeTournamentDays(body?.days).sort();
+  const courtValues = Array.isArray(body?.courts) ? body.courts : [];
+  const courts = [];
+  const courtKeys = new Set();
+  for (const value of courtValues) {
+    const court = String(value || '').trim();
+    const key = court.toLocaleLowerCase('es');
+    if (!court || court.length > 45) return { status: 400, error: 'Cada cancha debe tener un nombre de hasta 45 caracteres.' };
+    if (!courtKeys.has(key)) { courtKeys.add(key); courts.push(court); }
+  }
+  if (courts.length > 30) return { status: 400, error: 'Puedes registrar hasta 30 canchas.' };
   const setsCount = Number(body?.setsCount);
   const pointsPerSet = Array.isArray(body?.pointsPerSet) ? body.pointsPerSet.map(Number) : [];
   const pointsPerSetWon = body?.pointsPerSetWon === undefined ? 1 : Number(body.pointsPerSetWon);
@@ -1659,10 +1669,10 @@ async function createTournament(body) {
     await connection.beginTransaction();
     await connection.execute(
       `UPDATE tournaments SET name = ?, slug = ?, setup_complete = TRUE,
-         selected_branches = ?, age_categories = ?, tournament_days = ?, bracket_settings = ?, points_per_set_won = ?, points_per_set_lost = ?, schedule_mode = ?, schedule_start_time = ?, home_and_away = ?, sudden_death = ?, sets_count = ?,
+         selected_branches = ?, age_categories = ?, tournament_days = ?, tournament_courts = ?, bracket_settings = ?, points_per_set_won = ?, points_per_set_lost = ?, schedule_mode = ?, schedule_start_time = ?, home_and_away = ?, sudden_death = ?, sets_count = ?,
          points_set_1 = ?, points_set_2 = ?, points_set_3 = ?, points_set_4 = ?, points_set_5 = ?, status = 'active'
        WHERE id = ?`,
-      [name, `${slugBase}-${TOURNAMENT_ID}`, JSON.stringify(branches), JSON.stringify(ageCategories), JSON.stringify(days), JSON.stringify({ qualifiersPerGroup, rankingCriteria }), pointsPerSetWon, pointsPerSetLost, scheduleMode, scheduleStartTime, homeAndAway, suddenDeath, setsCount, ...targets, TOURNAMENT_ID]
+      [name, `${slugBase}-${TOURNAMENT_ID}`, JSON.stringify(branches), JSON.stringify(ageCategories), JSON.stringify(days), JSON.stringify(courts), JSON.stringify({ qualifiersPerGroup, rankingCriteria }), pointsPerSetWon, pointsPerSetLost, scheduleMode, scheduleStartTime, homeAndAway, suddenDeath, setsCount, ...targets, TOURNAMENT_ID]
     );
     await connection.commit();
     data = await readTournamentData();
@@ -1689,7 +1699,7 @@ async function resetTournament() {
     await connection.execute("DELETE FROM users WHERE role = 'referee' AND id NOT IN (SELECT referee_user_id FROM score_events)");
     await connection.execute(
       `UPDATE tournaments SET name = 'Torneo pendiente', slug = ?, description = NULL, setup_complete = FALSE,
-         selected_branches = NULL, age_categories = NULL, tournament_days = NULL, schedule_mode = 'continuous', schedule_start_time = '08:00',
+         selected_branches = NULL, age_categories = NULL, tournament_days = NULL, tournament_courts = NULL, schedule_mode = 'continuous', schedule_start_time = '08:00',
          home_and_away = FALSE, sudden_death = FALSE, sets_count = 3,
          bracket_settings = JSON_OBJECT('qualifiersPerGroup', 2, 'rankingCriteria', JSON_ARRAY('performance', 'points', 'sets')),
          points_set_1 = 25, points_set_2 = 25, points_set_3 = 15, points_set_4 = 25, points_set_5 = 25,

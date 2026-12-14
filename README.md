@@ -12,7 +12,7 @@ Aplicación web para administrar torneos de vóley. Al crear el torneo, el organ
 ## Preparar la base de datos
 
 1. En MySQL Workbench ejecuta `schema.mysql.sql` para crear la base `mega_weekend` y sus tablas.
-2. Si ya tienes una base de datos usada por una versión anterior, haz una copia de seguridad y ejecuta `MIGRATION-REQUERIMIENTOS.sql`, `MIGRATION-CUENTA-Y-CORREO.sql`, `MIGRATION-LLAVES.sql`, `MIGRATION-CLASIFICACION-ETAPAS.sql`, `MIGRATION-PROGRAMACION-ARBITRAJE.sql`, `MIGRATION-PUNTOS-W-VALIDACION.sql` y `MIGRATION-PROGRAMACION-CORRIDA-HORARIOS.sql`. Las migraciones agregan los campos necesarios sin borrar equipos, partidos ni marcadores.
+2. Si ya tienes una base de datos usada por una versión anterior, haz una copia de seguridad y ejecuta `MIGRATION-REQUERIMIENTOS.sql`, `MIGRATION-CUENTA-Y-CORREO.sql`, `MIGRATION-LLAVES.sql`, `MIGRATION-CLASIFICACION-ETAPAS.sql`, `MIGRATION-PROGRAMACION-ARBITRAJE.sql`, `MIGRATION-PUNTOS-W-VALIDACION.sql` y `MIGRATION-PROGRAMACION-CORRIDA-HORARIOS.sql`. Las migraciones agregan los campos necesarios sin borrar equipos, partidos ni marcadores. La migración también agrega el registro de canchas del torneo. En el formulario de creación se pueden guardar sus nombres junto a las fechas y esos nombres quedan disponibles al asignar partidos.
 3. Crea un usuario de aplicación con permisos `SELECT`, `INSERT`, `UPDATE` y `DELETE` sobre `mega_weekend`.
 
 La base debe estar preparada antes de iniciar el servidor. Las claves de acceso se almacenan como hashes scrypt.

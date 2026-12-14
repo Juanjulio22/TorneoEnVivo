@@ -42,6 +42,7 @@ CREATE TABLE IF NOT EXISTS tournaments (
   selected_branches JSON NULL,
   age_categories JSON NULL,
   tournament_days JSON NULL,
+  tournament_courts JSON NULL,
   bracket_settings JSON NULL,
   schedule_mode ENUM('continuous', 'by_time') NOT NULL DEFAULT 'continuous',
   schedule_start_time TIME NOT NULL DEFAULT '08:00',

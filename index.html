@@ -133,7 +133,10 @@
             <fieldset class="setup-choice-group"><legend>Categorías por edad</legend><div class="setup-choice-grid">
               <label><input type="checkbox" name="ageCategories" value="mini" /> Mini</label><label><input type="checkbox" name="ageCategories" value="infantil" /> Infantil</label><label><input type="checkbox" name="ageCategories" value="menores" /> Menores</label><label><input type="checkbox" name="ageCategories" value="juvenil" /> Juvenil</label><label><input type="checkbox" name="ageCategories" value="mayores" /> Mayores</label>
             </div></fieldset>
-            <fieldset class="setup-choice-group"><legend>Días del torneo</legend><div class="setup-date-row"><label for="tournament-day-input">Agregar fecha<input id="tournament-day-input" type="date" /></label><button id="add-tournament-day" class="button button-ghost" type="button">Agregar día</button></div><div id="tournament-day-list" class="tournament-day-list"></div></fieldset>
+            <div class="setup-planning-grid">
+              <fieldset class="setup-choice-group"><legend>Días del torneo</legend><div class="setup-date-row"><label for="tournament-day-input">Agregar fecha<input id="tournament-day-input" type="date" /></label><button id="add-tournament-day" class="button button-ghost" type="button">Agregar día</button></div><div id="tournament-day-list" class="tournament-day-list"></div></fieldset>
+              <fieldset class="setup-choice-group"><legend>Canchas del torneo</legend><div class="setup-date-row"><label for="tournament-court-input">Nombre de cancha<input id="tournament-court-input" type="text" maxlength="45" placeholder="Cancha 1" autocomplete="off" /></label><button id="add-tournament-court" class="button button-ghost" type="button">Agregar cancha</button></div><div id="tournament-court-list" class="tournament-day-list"></div><p class="form-hint">Agrega las canchas disponibles; también podrás escribir otra al asignar los partidos.</p></fieldset>
+            </div>
             <div class="tournament-game-settings">
               <fieldset class="setup-choice-group tournament-game-card">
                 <legend>Formato del partido</legend>
