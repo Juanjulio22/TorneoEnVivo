@@ -2393,11 +2393,13 @@ async function handleAPI(request, response, url) {
         try {
           await connection.beginTransaction();
           const [rows] = await connection.execute(
-            `SELECT id, team_a_id AS teamA, team_b_id AS teamB, round, category,
-                    is_walkover AS isWalkover, walkover_winner_team_id AS walkoverWinnerTeamId,
-                    sets_count AS setsCount, points_set_1 AS pointsSet1, points_set_2 AS pointsSet2,
-                    points_set_3 AS pointsSet3, points_set_4 AS pointsSet4, points_set_5 AS pointsSet5
-               FROM matches WHERE id = ? AND tournament_id = ? FOR UPDATE`,
+            `SELECT m.id, m.team_a_id AS teamA, m.team_b_id AS teamB, m.round, ta.category,
+                    m.is_walkover AS isWalkover, m.walkover_winner_team_id AS walkoverWinnerTeamId,
+                    m.sets_count AS setsCount, m.points_set_1 AS pointsSet1, m.points_set_2 AS pointsSet2,
+                    m.points_set_3 AS pointsSet3, m.points_set_4 AS pointsSet4, m.points_set_5 AS pointsSet5
+               FROM matches m
+               JOIN teams ta ON ta.id = m.team_a_id AND ta.tournament_id = m.tournament_id
+              WHERE m.id = ? AND m.tournament_id = ? FOR UPDATE`,
             [matchId, TOURNAMENT_ID]
           );
           const match = rows[0];
@@ -2489,12 +2491,11 @@ async function handleAPI(request, response, url) {
       return sendJSON(response, 200, result.data ? { data: result.data } : { scoreUpdate: result.scoreUpdate });
     } catch (error) {
       console.error(`No se pudo procesar la acción de marcador ${body.action || 'desconocida'} para el partido ${matchId}:`, error);
-      if (!response.headersSent) {
-        const message = body.action === 'walkover' || body.action === 'walkover-clear'
-          ? 'No se pudo completar la marca W. Revisa los registros del servidor para ver el motivo.'
-          : 'No se pudo actualizar el marcador. Revisa los registros del servidor para ver el motivo.';
-        sendJSON(response, error.statusCode || 500, { error: error.statusCode ? error.message : message });
-      }
+      if (response.headersSent) return;
+      const message = body.action === 'walkover' || body.action === 'walkover-clear'
+        ? 'No se pudo completar la marca W. Revisa los registros del servidor para ver el motivo.'
+        : 'No se pudo actualizar el marcador. Revisa los registros del servidor para ver el motivo.';
+      return sendJSON(response, error.statusCode || 500, { error: error.statusCode ? error.message : message });
     } finally {
       scoreRequestsInProgress.delete(matchId);
     }
