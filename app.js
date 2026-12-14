@@ -25,6 +25,7 @@
   let activeCategory = 'all';
   let activeBranch = 'all';
   let adminScheduleCategory = 'all';
+  let adminTeamSearch = '';
   let adminScheduleRound = 'all';
   let bracketFormCategory = '';
   let adminGroupAssignments = [];
@@ -98,6 +99,14 @@
   }
 
   function teamName(id) { return data.teams.find(team => team.id === id)?.name || 'Equipo'; }
+  function canonicalCourtName(value, excludedMatchId = '') {
+    const entered = String(value || '').trim();
+    const folded = entered.toLocaleLowerCase('es');
+    if (!entered || ['por asignar', 'por definir'].includes(folded)) return entered;
+    return data.matches.find(match => String(match.id) !== String(excludedMatchId)
+      && !['por asignar', 'por definir'].includes(String(match.court || '').trim().toLocaleLowerCase('es'))
+      && String(match.court || '').trim().toLocaleLowerCase('es') === folded)?.court || entered;
+  }
   const AGE_CATEGORIES = ['mini', 'infantil', 'menores', 'juvenil', 'mayores'];
   const BRANCHES = ['femenino', 'masculino', 'mixto'];
   const CATEGORIES = AGE_CATEGORIES.flatMap(age => BRANCHES.map(branch => [
@@ -722,10 +731,12 @@
   }
 
   function renderAdminMatchRow(match) {
+    const groupName = groupNameForMatch(match);
+    const groupLabel = groupName && /^grupo\b/i.test(groupName) ? groupName : groupName ? `Grupo ${groupName}` : '';
     return `<div class="admin-match-row" data-admin-match="${escapeHTML(match.id)}">
-      <div class="admin-match-heading"><div class="admin-match-teams"><strong>${escapeHTML(teamName(match.teamA))} <span class="vs">vs</span> ${escapeHTML(teamName(match.teamB))}</strong><span><b class="category-tag ${categoryBranch(match.category) === 'femenino' ? 'female' : 'male'}">${categoryLabel(match.category)}</b> · ${roundLabel(match.round)} · ${statusText(match.status)}${match.sets.length ? ` · ${setWins(match).join('–')} sets` : ''}</span></div><button class="icon-button" data-delete-match="${escapeHTML(match.id)}" title="Eliminar partido" aria-label="Eliminar partido">×</button></div>
+      <div class="admin-match-heading"><div class="admin-match-teams"><strong>${escapeHTML(teamName(match.teamA))} <span class="vs">vs</span> ${escapeHTML(teamName(match.teamB))}</strong><span><b class="category-tag ${categoryBranch(match.category) === 'femenino' ? 'female' : 'male'}">${categoryLabel(match.category)}</b> · ${roundLabel(match.round)}${groupLabel ? ` · <span class="group-tag">${escapeHTML(groupLabel)}</span>` : ''} · ${statusText(match.status)}${match.sets.length ? ` · ${setWins(match).join('–')} sets` : ''}</span></div><button class="icon-button" data-delete-match="${escapeHTML(match.id)}" title="Eliminar partido" aria-label="Eliminar partido">×</button></div>
       <div class="admin-match-fields">
-        <label class="compact-field">CANCHA<input data-field="court" maxlength="45" value="${escapeHTML(match.court)}" /></label>
+        <label class="compact-field">CANCHA<input data-field="court" list="court-name-options" maxlength="45" value="${escapeHTML(match.court)}" title="Elige una sugerencia o escribe una cancha nueva." autocomplete="off" /></label>
         <label class="compact-field">FECHA<select data-field="date">${tournamentDateOptions(match.date)}</select></label>
         ${data.tournamentSettings?.scheduleMode === 'continuous'
           ? `<label class="compact-field">TURNO<input type="text" value="${match.status === 'live' ? 'Activo' : match.status === 'final' ? 'Cerrado' : 'En cola'}" disabled /></label>`
@@ -793,6 +804,12 @@
   }
 
   function renderAdminSchedule() {
+    const courtNames = [...new Map(data.matches.map(match => String(match.court || '').trim())
+      .filter(name => name && !['por asignar', 'por definir'].includes(name.toLocaleLowerCase('es')))
+      .map(name => [name.toLocaleLowerCase('es'), name])).values()]
+      .sort((a, b) => a.localeCompare(b, 'es'));
+    const courtOptions = $('#court-name-options');
+    if (courtOptions) courtOptions.innerHTML = courtNames.map(name => `<option value="${escapeHTML(name)}"></option>`).join('');
     const categorySelect = $('#admin-schedule-category');
     if (categorySelect) {
       const previous = adminScheduleCategory;
@@ -858,9 +875,37 @@
       const teams = data.teams.filter(team => team.category === category);
       return `<section class="team-category-group"><h3>${categoryLabel(category)} <span>${teams.length} equipo${teams.length === 1 ? '' : 's'}</span></h3>${teams.map(teamRow).join('') || '<p class="sidebar-intro">Aún no hay equipos en esta categoría.</p>'}</section>`;
     }).join('');
+    filterAdminTeamList();
     renderAdminGroups();
     renderAdminBrackets();
     renderAdminReferees();
+  }
+
+  function filterAdminTeamList() {
+    const list = $('#admin-team-list');
+    if (!list) return;
+    const fold = value => String(value || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLocaleLowerCase('es');
+    const query = fold(adminTeamSearch.trim());
+    let visibleCount = 0;
+    $$('.admin-team-row', list).forEach(row => {
+      const name = row.querySelector('[data-team-input]')?.value || '';
+      const category = row.querySelector('[data-team-category]')?.selectedOptions[0]?.textContent || '';
+      const visible = !query || fold(`${name} ${category}`).includes(query);
+      row.hidden = !visible;
+      if (visible) visibleCount++;
+    });
+    $$('.team-category-group', list).forEach(section => {
+      const rows = $$('.admin-team-row', section);
+      section.hidden = Boolean(query) && (rows.length === 0 || rows.every(row => row.hidden));
+    });
+    let emptyState = $('.team-search-empty', list);
+    if (!emptyState) {
+      emptyState = document.createElement('p');
+      emptyState.className = 'sidebar-intro team-search-empty';
+      emptyState.textContent = 'No hay equipos que coincidan con la búsqueda.';
+      list.append(emptyState);
+    }
+    emptyState.hidden = !query || visibleCount > 0;
   }
 
   function groupConfigFor(category) {
@@ -1683,6 +1728,11 @@
   });
 
   document.addEventListener('input', event => {
+    if (event.target.id === 'admin-team-search') {
+      adminTeamSearch = event.target.value;
+      filterAdminTeamList();
+      return;
+    }
     if (event.target.id !== 'ref-match-search') return;
     refereeMatchQuery = event.target.value;
     const filteredMatches = refereeFilteredMatches();
@@ -1767,6 +1817,9 @@
     else if (field.dataset.field === 'time') {
       match.time = field.value;
       if (data.tournamentSettings?.scheduleMode === 'by_time') match.scheduleTimeOverride = true;
+    } else if (field.dataset.field === 'court') {
+      match.court = canonicalCourtName(field.value, match.id);
+      field.value = match.court;
     } else match[field.dataset.field] = field.value;
     saveData('Programación actualizada.');
   });
@@ -1784,6 +1837,7 @@
       const existing = (data.brackets || []).find(bracket => bracket.category === category);
       if (existing && !window.confirm('Ya hay llaves para esta categoría. ¿Quieres reemplazarlas? Los partidos de la llave que aún no hayan empezado se volverán a crear.')) return;
       const payload = Object.fromEntries(new FormData(form).entries());
+      payload.court = canonicalCourtName(payload.court);
       payload.qualifiersPerGroup = Number(payload.qualifiersPerGroup);
       payload.durationMinutes = Number(payload.durationMinutes);
       payload.rankingCriteria = [form.elements.rankingPriority1.value, form.elements.rankingPriority2.value, form.elements.rankingPriority3.value];
@@ -1824,7 +1878,7 @@
       if (form.get('teamA') === form.get('teamB')) { showToast('Elige dos equipos diferentes.'); return; }
       const setsCount = Number(form.get('setsCount') || 3);
       const pointsPerSet = Array.from({ length: setsCount }, (_, index) => Number(form.get(`pointsSet${index + 1}`)));
-      data.matches.push({ id: `m-${Date.now()}`, teamA: form.get('teamA'), teamB: form.get('teamB'), category: form.get('category'), court: String(form.get('court')).trim(), date: form.get('date'), time: form.get('time'), scheduleTimeOverride: data.tournamentSettings?.scheduleMode === 'by_time', round: form.get('round'), durationMinutes: Number(form.get('durationMinutes')), setsCount, pointsPerSet, suddenDeath: Boolean(Number(form.get('suddenDeath'))), isWalkover: false, status: 'scheduled', statusOverride: false, sets: [] });
+      data.matches.push({ id: `m-${Date.now()}`, teamA: form.get('teamA'), teamB: form.get('teamB'), category: form.get('category'), court: canonicalCourtName(form.get('court')), date: form.get('date'), time: form.get('time'), scheduleTimeOverride: data.tournamentSettings?.scheduleMode === 'by_time', round: form.get('round'), durationMinutes: Number(form.get('durationMinutes')), setsCount, pointsPerSet, suddenDeath: Boolean(Number(form.get('suddenDeath'))), isWalkover: false, status: 'scheduled', statusOverride: false, sets: [] });
       event.target.reset();
       event.target.elements.time.value = '14:00';
       event.target.elements.date.value = data.tournamentSettings?.days?.[0] || '';

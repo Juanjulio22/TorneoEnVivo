@@ -6,7 +6,7 @@ Aplicación web para administrar torneos de vóley. Al crear el torneo, el organ
 
 - **Marcadores:** consulta pública de partidos organizados por fase de grupos, rondas preliminares, dieciseisavos, octavos, cuartos, semifinales y final; también muestra tablas y el campeón de cada categoría.
 - **Mesa de árbitros:** los árbitros registrados pueden actualizar marcadores mientras el partido está en vivo. Los partidos finalizados quedan bloqueados.
-- **Panel organizador:** crea o elimina el torneo, administra equipos e imágenes, y presenta la programación separada por etapa y categoría. Los grupos y llaves se publican de forma independiente para cada categoría.
+- **Panel organizador:** crea o elimina el torneo, administra equipos e imágenes, permite buscar equipos por nombre o categoría, y presenta la programación separada por etapa y categoría. En cada partido se puede cambiar la cancha, elegir una sugerida o escribir una nueva; los encuentros de grupos muestran su grupo correspondiente. Los grupos y llaves se publican de forma independiente para cada categoría.
 - **Cuenta del organizador:** permite cambiar usuario, correo y contraseña con confirmación por correo. Si cambia el correo, se confirma primero la dirección actual y luego la nueva.
 
 ## Preparar la base de datos

@@ -539,3 +539,8 @@ button,input,select{font:inherit}button{color:inherit}
 .standings-mobile-results .standings-no-results{grid-column:1/-1;margin:0;color:var(--muted);font:400 8px var(--mono)}
 
 .schedule-start-time[hidden]{display:none}
+
+.team-search-field{display:grid;gap:5px;min-width:150px;color:var(--muted);font-size:9px}
+.team-search-field input{width:100%;min-width:0;padding:8px 10px;border:1px solid var(--line);border-radius:var(--radius-sm);background:var(--field);color:var(--text);font-size:10px}
+.admin-team-row[hidden],.team-category-group[hidden],.team-search-empty[hidden]{display:none!important}
+@media(max-width:520px){.team-search-field{min-width:130px}.team-search-field input{padding:7px 8px;font-size:9px}}

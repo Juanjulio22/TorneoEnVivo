@@ -192,14 +192,14 @@
             <div id="admin-tournament-day-list" class="tournament-day-list" aria-live="polite"></div>
           </div>
           <div class="admin-columns">
-            <div class="panel admin-list-panel"><div class="panel-heading"><div><p class="eyebrow">JORNADA</p><h2>Partidos programados</h2></div><label class="schedule-category-filter">Categoría<select id="admin-schedule-category"><option value="all">Todas</option></select></label><label class="schedule-category-filter">Fase<select id="admin-schedule-round"><option value="all">Todas las fases</option><option value="group">Fase de grupos</option><option value="round_of_16">Octavos</option><option value="quarterfinal">Cuartos</option><option value="semifinal">Semifinales</option><option value="final">Final</option></select></label></div><div id="admin-match-list" class="admin-match-list"></div></div>
+            <div class="panel admin-list-panel"><div class="panel-heading"><div><p class="eyebrow">JORNADA</p><h2>Partidos programados</h2><p class="sidebar-intro">Puedes cambiar la cancha o escribir una nueva; al guardar quedará sugerida para otros partidos.</p></div><label class="schedule-category-filter">Categoría<select id="admin-schedule-category"><option value="all">Todas</option></select></label><label class="schedule-category-filter">Fase<select id="admin-schedule-round"><option value="all">Todas las fases</option><option value="group">Fase de grupos</option><option value="round_of_16">Octavos</option><option value="quarterfinal">Cuartos</option><option value="semifinal">Semifinales</option><option value="final">Final</option></select></label></div><datalist id="court-name-options"></datalist><div id="admin-match-list" class="admin-match-list"></div></div>
             <form id="add-match-form" class="panel add-form">
               <p class="eyebrow">NUEVO ENCUENTRO</p><h2>Agregar partido</h2>
               <label>Categoría<select name="category" required></select></label>
               <label>Equipo local<select name="teamA" required></select></label>
               <label>Equipo visitante<select name="teamB" required></select></label>
               <label>Etapa<select name="round" required><option value="group">Fase de grupos</option><option value="play_in">Ronda preliminar</option><option value="round_of_32">Dieciseisavos de final</option><option value="round_of_16">Octavos de final</option><option value="quarterfinal">Cuartos de final</option><option value="semifinal">Semifinal</option><option value="third_place">Tercer puesto</option><option value="final">Final</option></select></label>
-              <label>Cancha<input name="court" required maxlength="45" autocomplete="off" /></label>
+              <label>Cancha<input name="court" list="court-name-options" required maxlength="45" autocomplete="off" /></label>
               <label>Fecha<select name="date" required></select></label>
               <label>Hora<input name="time" type="time" required value="14:00" /></label>
               <label>Duración estimada (minutos)<input name="durationMinutes" type="number" min="15" max="600" value="60" required /></label>
@@ -213,7 +213,7 @@
         </section>
         <section id="admin-teams" class="admin-view" hidden>
           <div class="admin-columns teams-columns">
-            <div class="panel admin-list-panel"><div class="panel-heading"><div><p class="eyebrow">PARTICIPANTES</p><h2>Equipos del torneo</h2></div><span class="quiet-tag">EDITABLE</span></div><div id="admin-team-list" class="admin-team-list"></div></div>
+            <div class="panel admin-list-panel"><div class="panel-heading"><div><p class="eyebrow">PARTICIPANTES</p><h2>Equipos del torneo</h2></div><label class="team-search-field">Buscar equipo<input id="admin-team-search" type="search" placeholder="Nombre o categoría" aria-label="Buscar equipo por nombre o categoría" /></label></div><div id="admin-team-list" class="admin-team-list"></div></div>
             <form id="add-team-form" class="panel add-form">
               <p class="eyebrow">NUEVO EQUIPO</p><h2>Sumar un equipo</h2><label>Nombre del equipo<input name="name" required maxlength="40" autocomplete="off" /></label><label>Categoría<select name="category" required></select></label><label>Imagen del equipo (opcional)<input name="image" type="file" accept="image/png,image/jpeg,image/webp" /></label><p class="form-hint">La imagen se optimiza y queda guardada en la base de datos.</p><button class="button button-primary form-submit" type="submit">+ Agregar equipo</button>
             </form>
@@ -258,7 +258,7 @@
               </div>
               <label>Fecha<select name="date" id="bracket-date" required></select></label>
               <label>Hora del primer partido<input name="time" type="time" value="09:00" required /></label>
-              <label>Cancha<input name="court" maxlength="45" value="Por definir" required autocomplete="off" /></label>
+              <label>Cancha<input name="court" list="court-name-options" maxlength="45" value="Por definir" required autocomplete="off" /></label>
               <label>Duración estimada (minutos)<input name="durationMinutes" type="number" min="15" max="600" value="60" required /></label>
               <p class="form-hint">Puedes ajustar el orden para esta categoría. El sistema compara rendimiento, cociente de tantos y coeficiente de sets usando el orden seleccionado. Los dos mejores primeros lugares reciben pase directo cuando el cuadro es de seis equipos.</p>
               <button class="button button-primary form-submit" type="submit">Crear o reemplazar llaves</button>
