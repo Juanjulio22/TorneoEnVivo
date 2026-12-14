@@ -68,7 +68,8 @@ SELECT id
  ORDER BY tournament_id, scheduled_date IS NULL, scheduled_date, scheduled_time, id;
 SET SQL_SAFE_UPDATES = 0;
 UPDATE matches AS m
-JOIN tmp_match_schedule_order AS ordered_matches ON ordered_matches.match_id = m.id
+JOIN tmp_match_schedule_order AS ordered_matches
+  ON CAST(ordered_matches.match_id AS BINARY) = CAST(m.id AS BINARY)
    SET m.schedule_order = @schedule_order_offset + ordered_matches.sequence_id
  WHERE m.schedule_order = 0;
 SET SQL_SAFE_UPDATES = @schedule_safe_updates;
