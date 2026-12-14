@@ -611,16 +611,6 @@
     $('#match-grid').innerHTML = renderMatchesByRound(filtered);
     $('#match-count').textContent = String(filtered.length).padStart(2, '0');
     $('#empty-state').hidden = filtered.length > 0;
-    const courts = new Map();
-    for (const match of data.matches.filter(item => (activeCategory === 'all' || categoryDivision(item.category) === activeCategory)
-      && (activeBranch === 'all' || categoryBranch(item.category) === activeBranch))) {
-      if (!match.court.trim()) continue;
-      const item = courts.get(match.court) || { live: 0, total: 0 };
-      item.total++;
-      if (match.status === 'live') item.live++;
-      courts.set(match.court, item);
-    }
-    $('#court-list').innerHTML = [...courts].sort((a, b) => a[0].localeCompare(b[0], 'es')).map(([court, item]) => `<div class="court-row"><div><strong>${escapeHTML(court)}</strong><span>${item.live ? `${item.live} partido${item.live > 1 ? 's' : ''} en vivo` : `${item.total} partido${item.total > 1 ? 's' : ''} programado${item.total > 1 ? 's' : ''}`}</span></div><span class="court-count">${item.live || item.total}</span></div>`).join('') || '<p class="sidebar-intro">Aún no hay canchas registradas.</p>';
     const groups = (data.groups || []).filter(group => (activeCategory === 'all' || categoryDivision(group.category) === activeCategory)
       && (activeBranch === 'all' || categoryBranch(group.category) === activeBranch));
     $('#public-groups').hidden = groups.length === 0;
